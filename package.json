@@ -1,6 +1,6 @@
 {
   "name": "@mozia/js",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Mozia JavaScript/TypeScript SDK for MBaaS",
   "type": "module",
   "main": "./dist/index.js",
@@ -29,6 +29,9 @@
     "sdk"
   ],
   "license": "MIT",
+  "dependencies": {
+    "pusher-js": "^8.4.0"
+  },
   "devDependencies": {
     "tsup": "^8.3.5",
     "typescript": "^5.7.2"

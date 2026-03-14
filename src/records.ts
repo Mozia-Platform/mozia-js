@@ -41,6 +41,18 @@ export function createRecords(config: MoziaConfig) {
         appPath(appId, `/collections/${collectionId}/records/${recordId}`),
         { method: 'PUT', body: JSON.stringify({ data }) },
       ),
+    /** Partial update (PATCH) — merge only the provided fields. */
+    patch: (
+      appId: AppId,
+      collectionId: number,
+      recordId: number,
+      data: { [key: string]: unknown },
+    ) =>
+      request<{ data: MoziaRecord }>(
+        config,
+        appPath(appId, `/collections/${collectionId}/records/${recordId}`),
+        { method: 'PATCH', body: JSON.stringify({ data }) },
+      ),
     delete: (appId: AppId, collectionId: number, recordId: number) =>
       request<void>(
         config,

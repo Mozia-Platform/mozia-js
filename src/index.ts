@@ -30,10 +30,18 @@ import { createFiles } from './files.js';
 import { createFunctions } from './functions.js';
 import { createPush } from './push.js';
 import { createRecords } from './records.js';
+import * as livequery from './livequery.js';
 import type { MoziaConfig } from './client.js';
+import type { LiveQueryConfig } from './livequery.js';
 
 export { MoziaError, appPath } from './client.js';
 export type { MoziaConfig } from './client.js';
+export type {
+  LiveQueryCallbacks,
+  LiveQueryConfig,
+  LiveQueryEventPayload,
+  LiveQueryEventType,
+} from './livequery.js';
 export type {
   AppId,
   AppUser,
@@ -55,6 +63,14 @@ export class Mozia {
   readonly files: ReturnType<typeof createFiles>;
   readonly push: ReturnType<typeof createPush>;
   readonly functions: ReturnType<typeof createFunctions>;
+  readonly livequery: {
+    subscribe: (
+      appId: import('./types.js').AppId,
+      collection: string,
+      query?: { where?: Record<string, unknown>; order?: string },
+      callbacks?: import('./livequery.js').LiveQueryCallbacks,
+    ) => ReturnType<typeof livequery.subscribe>;
+  };
 
   constructor(config: MoziaConfig) {
     this.config = config;
@@ -63,6 +79,16 @@ export class Mozia {
     this.files = createFiles(config);
     this.push = createPush(config);
     this.functions = createFunctions(config);
+    this.livequery = {
+      subscribe: (appId, collection, query, callbacks) =>
+        livequery.subscribe(
+          config as LiveQueryConfig,
+          appId,
+          collection,
+          query ?? {},
+          callbacks ?? {},
+        ),
+    };
   }
 
   /** Create a new client with the given session token. */

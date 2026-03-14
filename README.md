@@ -31,6 +31,7 @@ const { data: records } = await client.records.query(appId, collectionId, {
   limit: 10,
 });
 await client.records.create(appId, collectionId, { title: 'Hello' });
+await client.records.patch(appId, collectionId, recordId, { status: 'archived' });
 
 // Files
 await client.files.upload(appId, fileBlob, 'photo.jpg');
@@ -44,12 +45,41 @@ await client.push.register(appId, {
 
 // Cloud Functions
 await client.functions.invoke(appId, 'myFunction', { foo: 'bar' });
+
+// LiveQuery (realtime)
+const unsubscribe = await mozia.livequery.subscribe(
+  appId,
+  'posts',
+  { where: { status: 'published' }, order: '-created_at' },
+  {
+    onEnter: (r) => console.log('created', r),
+    onUpdate: (r) => console.log('updated', r),
+    onLeave: (r) => console.log('deleted', r),
+  }
+);
+// later: await unsubscribe();
 ```
 
 ## API
 
 - **Auth**: `signup`, `login`, `logout`, `me`, `withSession`
-- **Records**: `query`, `get`, `create`, `update`, `delete`
+- **Records**: `query`, `get`, `create`, `update`, `patch`, `delete`
 - **Files**: `list`, `upload`, `getUrl`, `delete`
 - **Push**: `send`, `register`
 - **Functions**: `invoke`
+- **LiveQuery**: `subscribe` (realtime record events)
+
+### LiveQuery config
+
+For WebSocket connection, pass Reverb/Pusher options:
+
+```ts
+const mozia = new Mozia({
+  serverURL: 'https://api.mozia.io',
+  appKey: 'your-app-key',
+  reverbKey: 'your-reverb-key',
+  reverbHost: 'reverb.mozia.io',
+  reverbPort: 443,
+  reverbSecure: true,
+});
+```

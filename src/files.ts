@@ -1,14 +1,14 @@
 import { request, appPath } from './client.js';
 import type { MoziaConfig } from './client.js';
-import type { AppId, File } from './types.js';
+import type { AppId, File as MoziaFile } from './types.js';
 
 interface FileListResponse {
-  data: File[];
+  data: MoziaFile[];
   meta?: { total?: number; limit?: number; skip?: number };
 }
 
 interface FileResponse {
-  data: File;
+  data: MoziaFile;
 }
 
 /** Create files API module. */

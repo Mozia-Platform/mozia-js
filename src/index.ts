@@ -1,0 +1,72 @@
+/**
+ * @mozia/js — Mozia JavaScript/TypeScript SDK
+ *
+ * A thin wrapper around the Mozia API for authentication, records, files,
+ * push notifications, and cloud functions.
+ *
+ * @example
+ * ```ts
+ * import { Mozia } from '@mozia/js';
+ *
+ * const mozia = new Mozia({
+ *   serverURL: 'https://api.mozia.io',
+ *   appKey: 'your-app-key',
+ * });
+ *
+ * // Auth
+ * const { data } = await mozia.auth.login(appId, { email: 'user@example.com', password: 'secret' });
+ * const client = mozia.withSession(data.session_token);
+ *
+ * // Records
+ * const records = await client.records.query(appId, collectionId, { limit: 10 });
+ *
+ * // Create record
+ * await client.records.create(appId, collectionId, { title: 'Hello' });
+ * ```
+ */
+
+import { createAuth } from './auth.js';
+import { createFiles } from './files.js';
+import { createFunctions } from './functions.js';
+import { createPush } from './push.js';
+import { createRecords } from './records.js';
+import type { MoziaConfig } from './client.js';
+
+export { MoziaError, appPath } from './client.js';
+export type { MoziaConfig } from './client.js';
+export type {
+  AppId,
+  AppUser,
+  File,
+  Installation,
+  LoginParams,
+  MoziaRecord as Record,
+  PaginatedResponse,
+  PushPayload,
+  QueryParams,
+  SignupParams,
+} from './types.js';
+
+/** Main Mozia SDK client. */
+export class Mozia {
+  readonly config: MoziaConfig;
+  readonly auth: ReturnType<typeof createAuth>;
+  readonly records: ReturnType<typeof createRecords>;
+  readonly files: ReturnType<typeof createFiles>;
+  readonly push: ReturnType<typeof createPush>;
+  readonly functions: ReturnType<typeof createFunctions>;
+
+  constructor(config: MoziaConfig) {
+    this.config = config;
+    this.auth = createAuth(config);
+    this.records = createRecords(config);
+    this.files = createFiles(config);
+    this.push = createPush(config);
+    this.functions = createFunctions(config);
+  }
+
+  /** Create a new client with the given session token. */
+  withSession(sessionToken: string): Mozia {
+    return new Mozia({ ...this.config, sessionToken });
+  }
+}

@@ -30,7 +30,7 @@ export interface LiveQueryCallbacks {
 export interface LiveQueryConfig extends MoziaConfig {
   /** Reverb/Pusher app key (defaults to 'mozia' for local dev). */
   reverbKey?: string;
-  /** WebSocket host (e.g. reverb.mozia.io or localhost). */
+  /** WebSocket host (e.g. reverb.your-server.com or localhost). */
   reverbHost?: string;
   /** WebSocket port (default 6001). */
   reverbPort?: number;

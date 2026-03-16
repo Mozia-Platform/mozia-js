@@ -14,7 +14,7 @@ export class MoziaError extends Error {
 
 /** Configuration for the Mozia client. */
 export interface MoziaConfig {
-  /** Base URL of the Mozia API (e.g. https://api.mozia.io) */
+  /** Base URL of the Mozia API (e.g. https://your-mozia-server.com) */
   serverURL: string;
   /** App Key (REST API Key) for authentication */
   appKey: string;

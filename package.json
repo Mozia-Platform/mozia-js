@@ -28,7 +28,7 @@
     "backend-as-a-service",
     "sdk"
   ],
-  "license": "MIT",
+  "license": "Apache-2.0",
   "dependencies": {
     "pusher-js": "^8.4.0"
   },

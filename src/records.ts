@@ -13,6 +13,7 @@ export function createRecords(config: MoziaConfig) {
       if (params.cursor) qs.set('cursor', params.cursor);
       if (params.cursor_direction)
         qs.set('cursor_direction', params.cursor_direction);
+      if (params.includeTotal === false) qs.set('include_total', 'false');
       const query = qs.toString();
       return request<PaginatedResponse<MoziaRecord>>(
         config,

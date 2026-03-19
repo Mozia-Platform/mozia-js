@@ -15,12 +15,15 @@ export interface PaginatedResponse<T> {
 
 /** Query parameters for record listing. */
 export interface QueryParams {
+  /** Filter conditions. Supports $or, $and, nested fields (e.g. author.name). */
   where?: Record<string, unknown>;
   order?: string;
   limit?: number;
   skip?: number;
   cursor?: string;
-  cursor_direction?: 'next' | 'prev';
+  cursor_direction?: 'after' | 'before';
+  /** When false, skips count query for faster responses (e.g. infinite scroll). */
+  includeTotal?: boolean;
 }
 
 /** Record from the API. */

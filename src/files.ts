@@ -15,10 +15,10 @@ interface FileResponse {
 export function createFiles(config: MoziaConfig) {
   return {
     /** List files for an app. */
-    list: (appId: AppId, limit = 20, offset = 0) =>
+    list: (appId: AppId, limit = 20, skip = 0) =>
       request<FileListResponse>(
         config,
-        appPath(appId, `/files?limit=${limit}&offset=${offset}`),
+        appPath(appId, `/files?limit=${limit}&skip=${skip}`),
       ),
 
     /** Upload a file. */

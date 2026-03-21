@@ -29,6 +29,7 @@ const client = mozia.withSession(data.session_token);
 const { data: records } = await client.records.query(appId, collectionId, {
   where: { status: 'active' },
   limit: 10,
+  includeTotal: false,
 });
 await client.records.create(appId, collectionId, { title: 'Hello' });
 await client.records.patch(appId, collectionId, recordId, { status: 'archived' });
@@ -50,7 +51,7 @@ await client.functions.invoke(appId, 'myFunction', { foo: 'bar' });
 const unsubscribe = await mozia.livequery.subscribe(
   appId,
   'posts',
-  { where: { status: 'published' }, order: '-created_at' },
+  { where: { status: 'published' }, order: '-createdAt' },
   {
     onEnter: (r) => console.log('created', r),
     onUpdate: (r) => console.log('updated', r),

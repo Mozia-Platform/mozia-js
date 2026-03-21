@@ -27,6 +27,8 @@ export interface QueryParams {
   cursor_direction?: 'after' | 'before';
   /** When false, skips count query for faster responses (e.g. infinite scroll). */
   includeTotal?: boolean;
+  /** Backward-compatible snake_case alias. */
+  include_total?: boolean;
 }
 
 /** Record from the API. */

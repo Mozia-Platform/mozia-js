@@ -5,6 +5,7 @@ export class MoziaError extends Error {
   constructor(
     message: string,
     public status: number,
+    public code?: string,
     public errors?: Record<string, string[]>,
   ) {
     super(message);
@@ -67,8 +68,9 @@ export async function request<T>(
     const body = await res.json().catch(() => ({}));
     const message =
       (body as { message?: string }).message ?? `Request failed: ${res.status}`;
+    const code = (body as { code?: string }).code;
     const errors = (body as { errors?: Record<string, string[]> }).errors;
-    throw new MoziaError(message, res.status, errors);
+    throw new MoziaError(message, res.status, code, errors);
   }
 
   if (res.status === 204) {

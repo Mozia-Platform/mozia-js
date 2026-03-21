@@ -21,6 +21,9 @@ export interface QueryParams {
   limit?: number;
   skip?: number;
   cursor?: string;
+  /** Preferred camelCase alias. */
+  cursorDirection?: 'after' | 'before';
+  /** Backward-compatible snake_case alias. */
   cursor_direction?: 'after' | 'before';
   /** When false, skips count query for faster responses (e.g. infinite scroll). */
   includeTotal?: boolean;

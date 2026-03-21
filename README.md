@@ -71,7 +71,7 @@ const unsubscribe = await mozia.livequery.subscribe(
 
 ### LiveQuery config
 
-For WebSocket connection, pass Reverb/Pusher options:
+For WebSocket connection, pass compatible broadcaster options. The OSS core does not bundle a websocket server, so install and operate Laravel Reverb or another compatible transport separately:
 
 ```ts
 const mozia = new Mozia({

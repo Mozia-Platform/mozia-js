@@ -11,8 +11,8 @@ export function createRecords(config: MoziaConfig) {
       if (params.limit != null) qs.set('limit', String(params.limit));
       if (params.skip != null) qs.set('skip', String(params.skip));
       if (params.cursor) qs.set('cursor', params.cursor);
-      if (params.cursor_direction)
-        qs.set('cursor_direction', params.cursor_direction);
+      const cursorDirection = params.cursorDirection ?? params.cursor_direction;
+      if (cursorDirection) qs.set('cursor_direction', cursorDirection);
       if (params.includeTotal === false) qs.set('include_total', 'false');
       const query = qs.toString();
       return request<PaginatedResponse<MoziaRecord>>(

@@ -1,9 +1,13 @@
-import { request, appPath } from './client.js';
+import { request, appPath, MoziaError } from './client.js';
 import type { MoziaConfig } from './client.js';
 import type { AppId, MoziaRecord } from './types.js';
 
 /** Realtime event types. */
-export type LiveQueryEventType = 'record.created' | 'record.updated' | 'record.deleted';
+export type LiveQueryEventType =
+  | 'record.created'
+  | 'record.updated'
+  | 'record.deleted'
+  | 'record.removed';
 
 /** Payload for a realtime record event. */
 export interface LiveQueryEventPayload {
@@ -11,8 +15,7 @@ export interface LiveQueryEventPayload {
   collection_id: number;
   record: {
     id: number;
-    data: Record<string, unknown>;
-    acl?: Record<string, unknown>;
+    data?: Record<string, unknown>;
     created_at?: string;
     updated_at?: string;
   };
@@ -24,6 +27,7 @@ export interface LiveQueryCallbacks {
   onEnter?: (record: MoziaRecord) => void;
   onUpdate?: (record: MoziaRecord) => void;
   onLeave?: (record: MoziaRecord) => void;
+  onError?: (error: MoziaError) => void;
 }
 
 /** Extended config for LiveQuery (WebSocket). */
@@ -80,10 +84,12 @@ export async function subscribe(
   query: { where?: Record<string, unknown>; order?: string } = {},
   callbacks: LiveQueryCallbacks = {},
 ): Promise<() => Promise<void>> {
+  const connectionId = createConnectionId();
   const res = await request<{
     data: { subscription_id: string; channel: string; collection: string };
   }>(config, appPath(appId, '/realtime/subscribe'), {
     method: 'POST',
+    headers: { 'X-Connection-Id': connectionId },
     body: JSON.stringify({
       collection,
       where: query.where,
@@ -91,7 +97,7 @@ export async function subscribe(
     }),
   });
 
-  const { subscription_id, channel } = res.data;
+  const { subscription_id: subscriptionId, channel } = res.data;
 
   const Pusher = await import('pusher-js').then((m) => m.default);
   const reverb = getReverbConfig(config);
@@ -104,10 +110,11 @@ export async function subscribe(
     forceTLS: reverb.secure,
     enabledTransports: ['ws', 'wss'],
     disableStats: true,
-    authEndpoint: `${config.serverURL.replace(/\/$/, '')}/api/broadcasting/auth`,
+    authEndpoint: `${config.serverURL.replace(/\/$/, '')}${appPath(appId, '/broadcasting/auth')}`,
     auth: {
       headers: {
         'X-Mozia-App-Key': config.appKey,
+        'X-Connection-Id': connectionId,
         ...(config.sessionToken
           ? { 'X-Mozia-Session-Token': config.sessionToken }
           : {}),
@@ -137,16 +144,68 @@ export async function subscribe(
     callbacks.onLeave?.(toRecord(data.record, data.collection_id));
   });
 
+  channelInstance.bind('record.removed', (data: LiveQueryEventPayload) => {
+    callbacks.onLeave?.(toRecord(data.record, data.collection_id));
+  });
+
+  let permanentlyUnauthorized = false;
+  channelInstance.bind('pusher:subscription_error', (error: { status?: number }) => {
+    const status = error.status ?? 403;
+    const authError = new MoziaError(
+      'Realtime subscription authorization failed.',
+      status,
+      status === 401 ? 'UNAUTHENTICATED' : 'FORBIDDEN',
+    );
+    callbacks.onError?.(authError);
+
+    if (status === 401 || status === 403) {
+      permanentlyUnauthorized = true;
+      pusher.disconnect();
+    }
+  });
+
+  const heartbeat = setInterval(() => {
+    if (permanentlyUnauthorized) return;
+
+    void request<{ data: { active: boolean } }>(
+      config,
+      appPath(appId, '/realtime/heartbeat'),
+      {
+        method: 'POST',
+        headers: { 'X-Connection-Id': connectionId },
+      },
+    ).catch((error: unknown) => {
+      if (error instanceof MoziaError) {
+        callbacks.onError?.(error);
+        if (error.status === 401 || error.status === 403) {
+          permanentlyUnauthorized = true;
+          pusher.disconnect();
+        }
+      }
+    });
+  }, 60_000);
+
   return async () => {
+    clearInterval(heartbeat);
     channelInstance.unbind_all();
     pusher.unsubscribe(channel);
     pusher.disconnect();
     await request<void>(config, appPath(appId, '/realtime/unsubscribe'), {
       method: 'POST',
+      headers: { 'X-Connection-Id': connectionId },
       body: JSON.stringify({
         collection,
-        subscription_id: subscription_id,
+        subscription_id: subscriptionId,
       }),
     });
   };
+}
+
+function createConnectionId(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return `js-${globalThis.crypto.randomUUID()}`;
+  }
+
+  const random = Math.random().toString(36).slice(2);
+  return `js-${Date.now()}-${random}`;
 }

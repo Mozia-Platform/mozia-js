@@ -94,3 +94,37 @@ export interface Installation {
   channels?: string[];
   created_at: string;
 }
+
+/**
+ * Record access control list, enforced server-side.
+ *
+ * A record created through an app-user session with no ACL is readable and writable by
+ * its creator only. Pass an ACL on create to widen that; only the creator may change a
+ * record's ACL afterwards.
+ */
+export interface RecordAcl {
+  read?: {
+    public?: boolean;
+    users?: number[];
+    roles?: string[];
+  };
+  write?: {
+    users?: number[];
+    roles?: string[];
+  };
+  field_access?: {
+    hidden_fields?: {
+      users?: Record<string, string[]>;
+      roles?: Record<string, string[]>;
+    };
+    readonly_fields?: {
+      users?: Record<string, string[]>;
+      roles?: Record<string, string[]>;
+    };
+  };
+}
+
+/** Options accepted by record writes. */
+export interface RecordWriteOptions {
+  acl?: RecordAcl;
+}

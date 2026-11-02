@@ -52,6 +52,8 @@ export type {
   PaginatedResponse,
   PushPayload,
   QueryParams,
+  RecordAcl,
+  RecordWriteOptions,
   SignupParams,
 } from './types.js';
 

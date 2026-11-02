@@ -14,10 +14,11 @@ Dependents must move explicitly: `^0.2.0` does **not** match `0.3.0` under npm's
 
 ### Breaking
 
-- **`RecordAcl.read.users` / `.write.users` and `field_access.*.users` now grant nobody.**
+- **`RecordAcl.read.users` / `.write.users` now grant nobody.**
   Dashboard members and app users have separate, overlapping id sequences, and the server
   compared one `users` list against both — a confirmed privilege escalation. The server now
-  names a principal explicitly, and the ambiguous key fails closed rather than being guessed.
+  names a principal explicitly, and the ambiguous **grant** key fails closed rather than being
+  guessed.
 
   Use **`app_users`** instead; it is added to both ACL sides and to both `field_access` maps,
   and the `users` fields are kept only as `@deprecated` so existing code keeps compiling while
@@ -30,6 +31,21 @@ Dependents must move explicitly: `^0.2.0` does **not** match `0.3.0` under npm's
 
   A record's creator is unaffected and never needed the ACL — the server admits them by
   `created_by`.
+- **`field_access.*.users` goes the other way: it still applies, to both id spaces.**
+  `hidden_fields` and `readonly_fields` are restrictions, not grants, so making an ambiguous
+  entry name nobody would have *removed* a redaction and exposed a field. An ambiguous
+  restriction therefore applies to both principal types — over-redaction, never over-exposure.
+
+  Nothing to change in your code, and no field becomes visible. A principal may be missing a
+  field that the entry was not written for; migrating it to `app_users` restores the exact set.
+- **A record pulled in through `?include=` is now filtered by its own field ACL.**
+  Included records previously returned `data` raw, bypassing `hidden_fields` entirely — a field
+  hidden on a direct read was visible through a relation. This affects callers who did nothing
+  wrong, including those already using `app_users`, and it is **silent**: the field is simply an
+  absent key. Audit any code reading a nested `included[...].data[...]` value.
+
+  The SDK does not expose an `include=` parameter, so this only reaches callers hand-building
+  the URL.
 - **Signup now sends the payload the server actually validates.** `SignupParams` changes from
   `{email?, username?, password, data?}` to `{name, email, password, passwordConfirmation,
   deviceInfo?}`. The old shape was rejected with 422 on every call — the server requires `name`

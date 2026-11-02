@@ -157,7 +157,14 @@ export interface RecordAcl {
  */
 export interface RecordFieldAccess {
   /**
-   * @deprecated Ambiguous, and applies to nobody. Use `app_users`.
+   * @deprecated Ambiguous: a bare id cannot say whether it means an app user or a
+   * dashboard member, because the two have separate, overlapping id sequences.
+   *
+   * Unlike the `users` key on `read`/`write` — a grant, which therefore names nobody —
+   * this is a restriction, and an ambiguous restriction applies to **both** id spaces:
+   * dropping it would expose a field that was being redacted. So the effect is
+   * over-redaction, never over-exposure. Use `app_users` to restrict exactly one
+   * principal.
    */
   users?: Record<string, string[]>;
   /** Keyed by app user id. */

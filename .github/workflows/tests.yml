@@ -7,11 +7,13 @@ on:
       - develop
       - staging
       - main
+      - 'phase-0/**'
   pull_request:
-    branches:
-      - develop
-      - staging
-      - main
+
+# Read-only: nothing here needs to write to the repository, and a workflow that cannot
+# write cannot be turned into one that does by a pull request.
+permissions:
+  contents: read
 
 jobs:
   ci:

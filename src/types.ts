@@ -45,7 +45,8 @@ export interface File {
   id: number;
   app_id: number;
   filename: string;
-  path: string;
+  /** Storage paths are private and omitted by the API. */
+  path?: string;
   mime_type: string;
   size: number;
   created_at: string;

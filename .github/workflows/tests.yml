@@ -36,3 +36,9 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      # The suite asserts the exact request bodies the server validates -- signup in
+      # particular, where a missing password_confirmation is a 422. It runs against the
+      # built dist/, which is what a consumer actually gets.
+      - name: Test
+        run: npm test

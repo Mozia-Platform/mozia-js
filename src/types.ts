@@ -61,18 +61,37 @@ export interface AppUser {
 }
 
 /** Auth signup payload. */
+/**
+ * Optional device metadata recorded against the session, and used to create or update
+ * a push installation. Only these three fields are accepted by the server.
+ */
+export interface DeviceInfo {
+  deviceName?: string;
+  os?: string;
+  browser?: string;
+}
+
+/**
+ * App-user signup payload.
+ *
+ * Every field but `deviceInfo` is required, and `passwordConfirmation` is not a
+ * formality: the server validates `password` with `confirmed`, so a signup without it
+ * is rejected with 422 rather than silently accepted.
+ */
 export interface SignupParams {
-  email?: string;
-  username?: string;
+  name: string;
+  email: string;
   password: string;
-  data?: Record<string, unknown>;
+  /** Must equal `password`. Sent as `password_confirmation`. */
+  passwordConfirmation: string;
+  deviceInfo?: DeviceInfo;
 }
 
 /** Auth login payload. */
 export interface LoginParams {
-  email?: string;
-  username?: string;
+  email: string;
   password: string;
+  deviceInfo?: DeviceInfo;
 }
 
 /** Push notification payload. */

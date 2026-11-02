@@ -35,6 +35,7 @@ import type { MoziaConfig } from './client.js';
 import type { LiveQueryConfig } from './livequery.js';
 
 export { MoziaError, appPath } from './client.js';
+export type { AuthResponse, AuthUser, MeResponse } from './auth.js';
 export type { MoziaConfig } from './client.js';
 export type {
   LiveQueryCallbacks,
@@ -45,6 +46,7 @@ export type {
 export type {
   AppId,
   AppUser,
+  DeviceInfo,
   File,
   Installation,
   LoginParams,

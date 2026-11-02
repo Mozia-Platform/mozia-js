@@ -14,6 +14,22 @@ Dependents must move explicitly: `^0.2.0` does **not** match `0.3.0` under npm's
 
 ### Breaking
 
+- **`RecordAcl.read.users` / `.write.users` and `field_access.*.users` now grant nobody.**
+  Dashboard members and app users have separate, overlapping id sequences, and the server
+  compared one `users` list against both — a confirmed privilege escalation. The server now
+  names a principal explicitly, and the ambiguous key fails closed rather than being guessed.
+
+  Use **`app_users`** instead; it is added to both ACL sides and to both `field_access` maps,
+  and the `users` fields are kept only as `@deprecated` so existing code keeps compiling while
+  the editor flags it. Code that passes `users` compiles and sends successfully but the grant
+  has no effect, so **audit any call that sets an ACL** — this is the one change here that fails
+  silently rather than loudly.
+
+  `dashboard_users` exists on the server but is deliberately **not** exposed: an app-user session
+  has no way to learn a dashboard member's id. The new `RecordFieldAccess` interface is exported.
+
+  A record's creator is unaffected and never needed the ACL — the server admits them by
+  `created_by`.
 - **Signup now sends the payload the server actually validates.** `SignupParams` changes from
   `{email?, username?, password, data?}` to `{name, email, password, passwordConfirmation,
   deviceInfo?}`. The old shape was rejected with 422 on every call — the server requires `name`

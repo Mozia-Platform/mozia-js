@@ -22,9 +22,9 @@ export interface QueryParams {
   skip?: number;
   cursor?: string;
   /** Preferred camelCase alias. */
-  cursorDirection?: 'after' | 'before';
+  cursorDirection?: "after" | "before";
   /** Backward-compatible snake_case alias. */
-  cursor_direction?: 'after' | 'before';
+  cursor_direction?: "after" | "before";
   /** When false, skips count query for faster responses (e.g. infinite scroll). */
   includeTotal?: boolean;
   /** Backward-compatible snake_case alias. */
@@ -124,23 +124,45 @@ export interface Installation {
 export interface RecordAcl {
   read?: {
     public?: boolean;
+    /**
+     * @deprecated Ambiguous, and grants nobody. The server cannot tell whether a bare
+     * id means an app user or a dashboard member, because the two have separate and
+     * overlapping id sequences. Use `app_users`.
+     */
     users?: number[];
+    /** App user ids. */
+    app_users?: number[];
     roles?: string[];
   };
   write?: {
+    /**
+     * @deprecated Ambiguous, and grants nobody. Use `app_users`.
+     */
     users?: number[];
+    /** App user ids. */
+    app_users?: number[];
     roles?: string[];
   };
   field_access?: {
-    hidden_fields?: {
-      users?: Record<string, string[]>;
-      roles?: Record<string, string[]>;
-    };
-    readonly_fields?: {
-      users?: Record<string, string[]>;
-      roles?: Record<string, string[]>;
-    };
+    hidden_fields?: RecordFieldAccess;
+    readonly_fields?: RecordFieldAccess;
   };
+}
+
+/**
+ * Field rules keyed by principal.
+ *
+ * There is no `dashboard_users` here on purpose: an app-user session has no way to
+ * learn a dashboard member's id, and naming one is not something a client should do.
+ */
+export interface RecordFieldAccess {
+  /**
+   * @deprecated Ambiguous, and applies to nobody. Use `app_users`.
+   */
+  users?: Record<string, string[]>;
+  /** Keyed by app user id. */
+  app_users?: Record<string, string[]>;
+  roles?: Record<string, string[]>;
 }
 
 /** Options accepted by record writes. */

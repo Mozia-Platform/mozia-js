@@ -1,0 +1,48 @@
+# Changelog
+
+All notable changes to `@mozia/js` are documented here. This project uses
+[semantic versioning](https://semver.org/), with the pre-1.0 convention that a breaking change
+bumps the **minor** version.
+
+## [0.3.0] — unreleased
+
+**Not published.** `0.2.0` is already on npm with different contents, so this work cannot ship
+under that number; `0.3.0` is the next version and the bump is mandatory rather than optional.
+
+Dependents must move explicitly: `^0.2.0` does **not** match `0.3.0` under npm's caret rule for
+`0.x` versions.
+
+### Breaking
+
+- **`LiveQueryEventPayload.record.acl` removed.** The realtime payload no longer carries the
+  record's ACL — it told a subscriber which other app users could read and write the record, and
+  which fields were hidden from whom.
+- **`LiveQueryEventPayload.record.data` is now optional.** A `record.removed` event carries only
+  the id.
+- **`File.path` is now optional.** The server no longer returns the storage path; it was internal
+  layout and nothing a client can act on.
+
+### Added
+
+- `onError` on `LiveQueryCallbacks`, bound to channel authorization failures and rejected
+  heartbeats. These previously failed silently — the subscription simply stopped delivering.
+- `record.removed` event, emitted when a record stops matching the query or stops being visible to
+  the subscriber. Distinct from a delete, and previously indistinguishable from silence.
+- `files.download(appId, fileId)`, which fetches with the configured credentials instead of
+  returning a URL the caller must decorate itself.
+- Optional `acl` on `records.create`, `records.update` and `records.patch`, with the `RecordAcl`
+  and `RecordWriteOptions` types. Without it a session-created record is owner-scoped and invisible
+  to everyone else.
+
+### Changed
+
+- Realtime subscriptions are authorized per connection and per app: `subscribe` sends
+  `X-Connection-Id` and the Pusher auth endpoint is app-scoped.
+- `MoziaConfig` documentation no longer describes `appKey` as the REST API key. A client ships a
+  public key type; writes need an app-user session; reads reach only the collections explicitly
+  opened to the caller.
+
+### Server requirement
+
+Needs a server with the collection permission model (FIX-02B / FIX-02B.1). Against an older server
+the realtime auth endpoint and `X-Connection-Id` are not understood.

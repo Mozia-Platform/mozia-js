@@ -21,7 +21,8 @@
     "dev": "tsup src/index.ts --format esm --dts --watch",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
-    "test": "npm run build && node --test \"test/*.test.js\""
+    "test": "npm run build && node --test \"test/*.test.js\"",
+    "test:live": "npm run build && node --test \"test/live/*.live.test.js\""
   },
   "keywords": [
     "mozia",

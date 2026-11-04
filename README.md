@@ -18,7 +18,15 @@ const mozia = new Mozia({
   appKey: 'your-app-key',
 });
 
-// Auth
+// Auth — the signup field is `name`, not `username`, and the
+// confirmation is sent as `password_confirmation` for you.
+await mozia.auth.signup(appId, {
+  name: 'Ada Lovelace',
+  email: 'user@example.com',
+  password: 'secret',
+  passwordConfirmation: 'secret',
+});
+
 const { data } = await mozia.auth.login(appId, {
   email: 'user@example.com',
   password: 'secret',

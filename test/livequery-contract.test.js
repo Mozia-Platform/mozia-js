@@ -112,6 +112,28 @@ test('server events map to onEnter, onUpdate and onLeave', async () => {
   await unsubscribe();
 });
 
+test('onReady fires when the channel is joined, and again when it is re-joined after an outage', async () => {
+  server();
+  let ready = 0;
+  const errors = [];
+  const unsubscribe = await client().livequery.subscribe(APP, 'notes', {}, {
+    onReady: () => { ready += 1; },
+    onError: (e) => errors.push(e.code),
+  });
+  assert.equal(ready, 0, 'REST registration alone is not readiness');
+  const ch = FakePusher.last.channels[CHANNEL];
+  ch.emit('pusher:subscription_succeeded', {});
+  assert.equal(ready, 1);
+
+  // pusher-js re-subscribes on every `connected`, so a recovery re-emits the success event.
+  FakePusher.last.connection.emit('state_change', { previous: 'connected', current: 'unavailable' });
+  FakePusher.last.connection.emit('state_change', { previous: 'unavailable', current: 'connected' });
+  ch.emit('pusher:subscription_succeeded', {});
+  assert.equal(ready, 2);
+  assert.deepEqual(errors, ['REALTIME_TRANSPORT_UNAVAILABLE']);
+  await unsubscribe();
+});
+
 test('a refused subscribe rejects with the server status, and opens no socket', async () => {
   FakePusher.last = undefined;
   globalThis.fetch = async () => ({

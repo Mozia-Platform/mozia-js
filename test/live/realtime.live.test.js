@@ -41,15 +41,17 @@ if (!BASE || !PORT) {
   test('create, update and delete arrive over the socket as onEnter, onUpdate, onLeave', async () => {
     const seen = [];
     const errors = [];
+    let ready = 0;
     const unsubscribe = await user.livequery.subscribe(env.appId, 'livenotes', {}, {
       onEnter: (r) => seen.push(['enter', r.id, r.data.label]),
       onUpdate: (r) => seen.push(['update', r.id, r.data.label]),
       onLeave: (r) => seen.push(['leave', r.id]),
       onError: (e) => errors.push(e),
+      onReady: () => { ready += 1; },
     });
     try {
-      // The socket joins asynchronously; give channel authorization time before writing.
-      await new Promise((r) => setTimeout(r, 1500));
+      // REST registration is not readiness: write only once the channel is joined.
+      assert.ok(await waitFor(() => ready >= 1), `channel never joined: ${errors.map((e) => e.code)}`);
       const made = await user.records.create(env.appId, env.collections.livenotes, { label: 'a' }, {
         acl: { read: { public: true } },
       });
@@ -69,11 +71,13 @@ if (!BASE || !PORT) {
 
   test('a where clause filters what is delivered', async () => {
     const seen = [];
+    let ready = false;
     const unsubscribe = await user.livequery.subscribe(env.appId, 'livenotes', { where: { label: 'match' } }, {
       onEnter: (r) => seen.push(r.data.label),
+      onReady: () => { ready = true; },
     });
     try {
-      await new Promise((r) => setTimeout(r, 1500));
+      assert.ok(await waitFor(() => ready), 'channel never joined');
       await user.records.create(env.appId, env.collections.livenotes, { label: 'other' });
       await user.records.create(env.appId, env.collections.livenotes, { label: 'match' });
       assert.ok(await waitFor(() => seen.includes('match')), 'matching create not delivered');
@@ -86,8 +90,12 @@ if (!BASE || !PORT) {
 
   test('after unsubscribe no further events arrive', async () => {
     const seen = [];
-    const unsubscribe = await user.livequery.subscribe(env.appId, 'livenotes', {}, { onEnter: (r) => seen.push(r.id) });
-    await new Promise((r) => setTimeout(r, 1500));
+    let ready = false;
+    const unsubscribe = await user.livequery.subscribe(env.appId, 'livenotes', {}, {
+      onEnter: (r) => seen.push(r.id),
+      onReady: () => { ready = true; },
+    });
+    assert.ok(await waitFor(() => ready), 'channel never joined');
     await unsubscribe();
     await user.records.create(env.appId, env.collections.livenotes, { label: 'late' });
     await new Promise((r) => setTimeout(r, 2500));
@@ -118,15 +126,50 @@ if (!BASE || !PORT) {
 
   test('a server-side write reaches an app-user subscriber', async () => {
     const seen = [];
+    let ready = false;
     const unsubscribe = await user.livequery.subscribe(env.appId, 'livenotes', { where: { label: 'from-server' } }, {
       onEnter: (r) => seen.push(r.id),
+      onReady: () => { ready = true; },
     });
     try {
-      await new Promise((r) => setTimeout(r, 1500));
+      assert.ok(await waitFor(() => ready), 'channel never joined');
       const made = await server.records.create(env.appId, env.collections.livenotes, { label: 'from-server' }, {
         acl: { read: { public: true } },
       });
       assert.ok(await waitFor(() => seen.includes(made.data.id)), 'server write not delivered');
+    } finally {
+      await unsubscribe();
+    }
+  });
+
+  // Needs the harness to stop and restart the WebSocket server, so it is opt-in:
+  // MOZIA_LIVE_REVERB_STOP / MOZIA_LIVE_REVERB_START are shell commands that do that.
+  const stop = process.env.MOZIA_LIVE_REVERB_STOP;
+  const start = process.env.MOZIA_LIVE_REVERB_START;
+  test('a WebSocket outage is reported, then readiness and delivery return on recovery', {
+    skip: stop && start ? false : 'MOZIA_LIVE_REVERB_STOP / MOZIA_LIVE_REVERB_START are not set',
+    timeout: 120000,
+  }, async () => {
+    const { execSync } = await import('node:child_process');
+    const seen = [];
+    const errors = [];
+    let ready = 0;
+    const unsubscribe = await user.livequery.subscribe(env.appId, 'livenotes', { where: { label: 'after-recovery' } }, {
+      onEnter: (r) => seen.push(r.id),
+      onError: (e) => errors.push(e.code),
+      onReady: () => { ready += 1; },
+    });
+    try {
+      assert.ok(await waitFor(() => ready === 1), 'first join');
+      execSync(stop, { stdio: 'ignore' });
+      assert.ok(await waitFor(() => errors.includes('REALTIME_TRANSPORT_UNAVAILABLE'), 45000), `outage not reported: ${errors}`);
+      execSync(start, { stdio: 'ignore' });
+      assert.ok(await waitFor(() => ready === 2, 60000), `no re-join after recovery (ready=${ready}, errors=${errors})`);
+      const made = await user.records.create(env.appId, env.collections.livenotes, { label: 'after-recovery' }, {
+        acl: { read: { public: true } },
+      });
+      assert.ok(await waitFor(() => seen.includes(made.data.id)), 'no delivery after recovery');
+      assert.deepEqual(errors, ['REALTIME_TRANSPORT_UNAVAILABLE'], 'only the outage was reported');
     } finally {
       await unsubscribe();
     }

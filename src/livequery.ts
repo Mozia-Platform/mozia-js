@@ -28,6 +28,12 @@ export interface LiveQueryCallbacks {
   onUpdate?: (record: MoziaRecord) => void;
   onLeave?: (record: MoziaRecord) => void;
   onError?: (error: MoziaError) => void;
+  /**
+   * Called when the channel is joined and events can arrive — and again each time it is
+   * re-joined after the WebSocket recovers from an outage. Until the first call, the
+   * subscription is registered with the server but not yet receiving events.
+   */
+  onReady?: () => void;
 }
 
 /** Extended config for LiveQuery (WebSocket). */
@@ -64,8 +70,9 @@ function getReverbConfig(config: LiveQueryConfig): {
  *
  * Realtime is **Beta** in Mozia Core 1.0: delivery is best effort and at most once, and
  * there is no replay. The returned promise resolves once the server has registered the
- * subscription; channel authorization and the WebSocket connection complete afterwards,
- * and every later failure is reported through `callbacks.onError`:
+ * subscription; channel authorization and the WebSocket connection complete afterwards.
+ * `callbacks.onReady` reports when events can arrive (and again after each recovery), and
+ * every later failure is reported through `callbacks.onError`:
  *
  * - `UNAUTHENTICATED` / `FORBIDDEN`: the channel or heartbeat was refused. Permanent.
  * - `REALTIME_TRANSPORT_UNAVAILABLE`: the WebSocket server cannot be reached. The
@@ -141,6 +148,12 @@ export async function subscribe(
     data: p.data ?? {},
     created_at: p.created_at ?? '',
     updated_at: p.updated_at ?? '',
+  });
+
+  // pusher-js re-subscribes every channel on each `connected`, so this fires on the first
+  // join and again after every recovery.
+  channelInstance.bind('pusher:subscription_succeeded', () => {
+    callbacks.onReady?.();
   });
 
   channelInstance.bind('record.created', (data: LiveQueryEventPayload) => {

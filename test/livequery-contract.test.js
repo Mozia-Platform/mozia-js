@@ -1,0 +1,215 @@
+// Deterministic tests of livequery's REST and channel handling against Core RC1's
+// RealtimeController and BroadcastAuthController. pusher-js is replaced by an in-process
+// fake (node --experimental-test-module-mocks) and fetch is replaced; no socket is opened.
+//
+// These prove what the SDK sends and how it reacts to each server answer. They do NOT
+// prove that events are delivered by a real WebSocket server -- see test/live/.
+import test, { beforeEach, mock } from 'node:test';
+import assert from 'node:assert/strict';
+
+class FakeChannel {
+  handlers = {};
+  bind(event, fn) { (this.handlers[event] ??= []).push(fn); }
+  unbind_all() { this.handlers = {}; }
+  emit(event, data) { for (const fn of this.handlers[event] ?? []) fn(data); }
+}
+
+class FakePusher {
+  static last;
+  constructor(key, options) {
+    this.key = key;
+    this.options = options;
+    this.channels = {};
+    this.disconnected = false;
+    this.connection = new FakeChannel();
+    FakePusher.last = this;
+  }
+  subscribe(name) { return (this.channels[name] ??= new FakeChannel()); }
+  unsubscribe(name) { delete this.channels[name]; }
+  disconnect() { this.disconnected = true; }
+}
+
+mock.module('pusher-js', { defaultExport: FakePusher });
+const { Mozia, MoziaError } = await import('../dist/index.js');
+
+const APP = 7;
+const CHANNEL = 'private-mozia.rt.0123456789abcdef';
+let calls;
+
+function server({ heartbeat = { status: 200, body: { success: true, data: { active: true } } } } = {}) {
+  calls = [];
+  globalThis.fetch = async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    calls.push({ path, init, body: init?.body ? JSON.parse(init.body) : undefined });
+    const reply = (status, body) => ({
+      ok: status >= 200 && status < 300, status, headers: { get: () => null }, json: async () => body,
+    });
+    if (path.endsWith('/realtime/subscribe')) {
+      return reply(201, { success: true, data: { subscription_id: 'sub_1', channel: CHANNEL, collection: 'notes' } });
+    }
+    if (path.endsWith('/realtime/heartbeat')) return reply(heartbeat.status, heartbeat.body);
+    if (path.endsWith('/realtime/unsubscribe')) return reply(200, { success: true, data: { message: 'Unsubscribed successfully.' } });
+    return reply(404, { success: false, message: 'Not found.' });
+  };
+}
+
+// Every test runs on mocked timers: a real 60-second heartbeat left behind by a failing
+// assertion would otherwise keep the test process alive indefinitely.
+beforeEach((t) => t.mock.timers.enable({ apis: ['setInterval'] }));
+
+const client = (over = {}) => new Mozia({ serverURL: 'https://mozia.test', appKey: 'mz_js_key', ...over }).withSession('tok');
+
+test('livequery is exposed on the client', () => {
+  assert.equal(typeof client().livequery.subscribe, 'function');
+});
+
+test('subscribe registers over REST with the connection id, then joins the returned channel', async () => {
+  server();
+  const unsubscribe = await client().livequery.subscribe(APP, 'notes', { where: { done: false }, order: '-created_at' });
+  const sub = calls[0];
+  assert.equal(sub.path, '/api/apps/7/realtime/subscribe');
+  assert.deepEqual(sub.body, { collection: 'notes', where: { done: false }, order: '-created_at' });
+  const connectionId = sub.init.headers['X-Connection-Id'];
+  assert.ok(connectionId);
+  assert.equal(sub.init.headers['X-Mozia-Session-Token'], 'tok');
+
+  const pusher = FakePusher.last;
+  assert.ok(pusher.channels[CHANNEL], 'the SDK must join the opaque channel the server returned');
+  assert.equal(pusher.options.authEndpoint, 'https://mozia.test/api/apps/7/broadcasting/auth');
+  assert.equal(pusher.options.auth.headers['X-Connection-Id'], connectionId,
+    'channel auth is bound to the same connection that subscribed');
+  assert.equal(pusher.options.auth.headers['X-Mozia-Session-Token'], 'tok');
+  await unsubscribe();
+});
+
+test('realtime options passed to the client reach the WebSocket connection', async () => {
+  server();
+  const unsubscribe = await client({ reverbKey: 'rk', reverbHost: 'ws.mozia.test', reverbPort: 8443, reverbSecure: true })
+    .livequery.subscribe(APP, 'notes');
+  const o = FakePusher.last.options;
+  assert.equal(FakePusher.last.key, 'rk');
+  assert.equal(o.wsHost, 'ws.mozia.test');
+  assert.equal(o.wsPort, 8443);
+  assert.equal(o.forceTLS, true);
+  await unsubscribe();
+});
+
+test('server events map to onEnter, onUpdate and onLeave', async () => {
+  server();
+  const seen = [];
+  const unsubscribe = await client().livequery.subscribe(APP, 'notes', {}, {
+    onEnter: (r) => seen.push(['enter', r.id, r.data.label]),
+    onUpdate: (r) => seen.push(['update', r.id, r.data.label]),
+    onLeave: (r) => seen.push(['leave', r.id]),
+  });
+  const ch = FakePusher.last.channels[CHANNEL];
+  const record = (label) => ({ id: 4, data: { label }, created_at: 't', updated_at: 't' });
+  ch.emit('record.created', { subscription_id: 'sub_1', type: 'record.created', collection_id: 2, record: record('a'), timestamp: 't' });
+  ch.emit('record.updated', { subscription_id: 'sub_1', type: 'record.updated', collection_id: 2, record: record('b'), timestamp: 't' });
+  ch.emit('record.removed', { subscription_id: 'sub_1', type: 'record.removed', collection_id: 2, record: { id: 4 }, timestamp: 't' });
+  ch.emit('record.deleted', { subscription_id: 'sub_1', type: 'record.deleted', collection_id: 2, record: { id: 5 }, timestamp: 't' });
+  assert.deepEqual(seen, [['enter', 4, 'a'], ['update', 4, 'b'], ['leave', 4], ['leave', 5]]);
+  await unsubscribe();
+});
+
+test('a refused subscribe rejects with the server status, and opens no socket', async () => {
+  FakePusher.last = undefined;
+  globalThis.fetch = async () => ({
+    ok: false, status: 503, headers: { get: () => null },
+    json: async () => ({ success: false, message: 'Realtime is not available on this deployment.', code: 'REALTIME_UNAVAILABLE' }),
+  });
+  await assert.rejects(
+    () => client().livequery.subscribe(APP, 'notes'),
+    (e) => e instanceof MoziaError && e.status === 503 && e.code === 'REALTIME_UNAVAILABLE',
+  );
+  assert.equal(FakePusher.last, undefined);
+});
+
+test('a channel authorization failure is reported and stops the connection', async () => {
+  server();
+  const errors = [];
+  const unsubscribe = await client().livequery.subscribe(APP, 'notes', {}, { onError: (e) => errors.push(e) });
+  FakePusher.last.channels[CHANNEL].emit('pusher:subscription_error', { type: 'AuthError', status: 403 });
+  assert.equal(errors[0].code, 'FORBIDDEN');
+  assert.equal(FakePusher.last.disconnected, true);
+  await unsubscribe();
+});
+
+test('an unreachable WebSocket server is reported once, not silently ignored', async () => {
+  server();
+  const errors = [];
+  const unsubscribe = await client().livequery.subscribe(APP, 'notes', {}, { onError: (e) => errors.push(e) });
+  const conn = FakePusher.last.connection;
+  conn.emit('state_change', { previous: 'connecting', current: 'unavailable' });
+  conn.emit('state_change', { previous: 'unavailable', current: 'connecting' });
+  conn.emit('state_change', { previous: 'connecting', current: 'unavailable' });
+  conn.emit('state_change', { previous: 'unavailable', current: 'unavailable' });
+  assert.equal(errors.length, 2, 'one report per outage, none while still unavailable');
+  assert.equal(errors[0].code, 'REALTIME_TRANSPORT_UNAVAILABLE');
+  conn.emit('state_change', { previous: 'connecting', current: 'connected' });
+  assert.equal(errors.length, 2);
+  await unsubscribe();
+});
+
+test('a heartbeat answering active=false reports the expiry and stops', async (t) => {
+  server({ heartbeat: { status: 200, body: { success: true, data: { message: 'Connection not found or expired.', active: false } } } });
+  const errors = [];
+  const unsubscribe = await client().livequery.subscribe(APP, 'notes', {}, { onError: (e) => errors.push(e) });
+  t.mock.timers.tick(60_000);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(calls.filter((c) => c.path.endsWith('/heartbeat')).length, 1);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].code, 'REALTIME_SUBSCRIPTION_EXPIRED');
+  assert.equal(FakePusher.last.disconnected, true);
+
+  t.mock.timers.tick(60_000);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(calls.filter((c) => c.path.endsWith('/heartbeat')).length, 1, 'no heartbeat after expiry');
+  await unsubscribe();
+});
+
+test('a healthy heartbeat is silent and keeps beating with the same connection id', async (t) => {
+  server();
+  const errors = [];
+  const unsubscribe = await client().livequery.subscribe(APP, 'notes', {}, { onError: (e) => errors.push(e) });
+  const connectionId = calls[0].init.headers['X-Connection-Id'];
+  t.mock.timers.tick(120_000);
+  await new Promise((r) => setImmediate(r));
+  const beats = calls.filter((c) => c.path.endsWith('/heartbeat'));
+  assert.equal(beats.length, 2);
+  assert.ok(beats.every((b) => b.init.headers['X-Connection-Id'] === connectionId));
+  assert.equal(errors.length, 0);
+  await unsubscribe();
+});
+
+test('a 401 heartbeat is reported and no further heartbeats are sent', async (t) => {
+  server({ heartbeat: { status: 401, body: { success: false, message: 'Unauthenticated.', code: 'UNAUTHENTICATED' } } });
+  const errors = [];
+  const unsubscribe = await client().livequery.subscribe(APP, 'notes', {}, { onError: (e) => errors.push(e) });
+  t.mock.timers.tick(60_000);
+  await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(60_000);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].status, 401);
+  assert.equal(calls.filter((c) => c.path.endsWith('/heartbeat')).length, 1);
+  await unsubscribe();
+});
+
+test('unsubscribe leaves the channel, disconnects, and releases the subscription over REST', async (t) => {
+  server();
+  const unsubscribe = await client().livequery.subscribe(APP, 'notes');
+  const pusher = FakePusher.last;
+  const connectionId = calls[0].init.headers['X-Connection-Id'];
+  await unsubscribe();
+  assert.equal(pusher.channels[CHANNEL], undefined);
+  assert.equal(pusher.disconnected, true);
+  const release = calls.at(-1);
+  assert.equal(release.path, '/api/apps/7/realtime/unsubscribe');
+  assert.deepEqual(release.body, { collection: 'notes', subscription_id: 'sub_1' });
+  assert.equal(release.init.headers['X-Connection-Id'], connectionId);
+
+  t.mock.timers.tick(180_000);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(calls.filter((c) => c.path.endsWith('/heartbeat')).length, 0, 'no heartbeat after unsubscribe');
+});

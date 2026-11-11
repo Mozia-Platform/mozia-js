@@ -1,0 +1,60 @@
+/**
+ * Compile-time assertions for the public types against Core RC1. `npm run typecheck`
+ * fails if any of them stops holding. Not runtime tests: these guard types.
+ */
+import { Mozia } from '../../src/index';
+import type { DeleteResponse, File, QueryParams } from '../../src/index';
+
+// --- the client accepts the realtime options livequery uses ---------------------------
+const realtime = new Mozia({
+  serverURL: 'https://mozia.test',
+  appKey: 'mz_js_key',
+  reverbKey: 'rk',
+  reverbHost: 'ws.mozia.test',
+  reverbPort: 443,
+  reverbSecure: true,
+});
+void realtime;
+
+// withSession keeps the realtime options
+const port: number | undefined = realtime.withSession('tok').config.reverbPort;
+void port;
+
+// --- cursor directions are the server's ------------------------------------------------
+const after: QueryParams = { cursor: 'c', cursorDirection: 'after' };
+const before: QueryParams = { cursor: 'c', cursor_direction: 'before' };
+void after;
+void before;
+
+// @ts-expect-error RecordQueryParser accepts only "after" and "before"
+const next: QueryParams = { cursorDirection: 'next' };
+void next;
+
+// @ts-expect-error the old snake_case "prev" is refused with 422 too
+const prev: QueryParams = { cursor_direction: 'prev' };
+void prev;
+
+// --- FileResource ------------------------------------------------------------------------
+const file: File = {
+  id: 1,
+  app_id: 1,
+  app_user_id: null,
+  filename: 'a.png',
+  mime_type: 'image/png',
+  size: 4,
+  created_at: '2026-11-01T00:00:00.000000Z',
+  updated_at: '2026-11-01T00:00:00.000000Z',
+};
+void file;
+
+// @ts-expect-error the storage path is private and never returned
+const path = file.path;
+void path;
+
+// --- deletes resolve to the server's message, not void ---------------------------------
+async function deletes(m: Mozia): Promise<string> {
+  const record: DeleteResponse = await m.records.delete(1, 1, 1);
+  const stored: DeleteResponse = await m.files.delete(1, 1);
+  return record.message + stored.message;
+}
+void deletes;

@@ -41,7 +41,7 @@ if (!BASE) {
       password: 'Password123!', password_confirmation: 'Password123!' }) });
     assert.ok([200, 201, 204, 302].includes(r.status), `register -> ${r.status}`);
 
-    const app = await (await web('/api/apps', { method: 'POST', body: JSON.stringify({ name: 'Live App' }) })).json();
+    const app = await (await web('/api/apps', { method: 'POST', body: JSON.stringify({ name: `Live App ${Date.now()}` }) })).json();
     appId = app?.data?.id ?? app?.id;
     assert.ok(appId, 'app id');
 
@@ -122,7 +122,11 @@ if (!BASE) {
     await assert.rejects(() => anon.files.download(appId, id), (e) => e instanceof MoziaError);
   });
 
-  test('realtime refuses with 503 when no transport is configured', async () => {
+  // With a transport configured the server accepts the subscription instead; that case is
+  // covered by realtime.live.test.js.
+  test('realtime refuses with 503 when no transport is configured', {
+    skip: process.env.MOZIA_LIVE_REVERB_PORT ? 'a realtime transport is configured' : false,
+  }, async () => {
     const client = new Mozia({ serverURL: BASE, appKey: clientKey });
     await assert.rejects(
       () => client.livequery.subscribe(appId, 'livenotes', {}, {}),

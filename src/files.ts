@@ -1,6 +1,6 @@
-import { request, appPath, MoziaError } from './client.js';
+import { request, appPath, errorFromResponse } from './client.js';
 import type { MoziaConfig } from './client.js';
-import type { AppId, File as MoziaFile } from './types.js';
+import type { AppId, DeleteResponse, File as MoziaFile } from './types.js';
 
 interface FileListResponse {
   data: MoziaFile[];
@@ -14,14 +14,18 @@ interface FileResponse {
 /** Create files API module. */
 export function createFiles(config: MoziaConfig) {
   return {
-    /** List files for an app. */
+    /** List files. An app-user session sees only its own uploads; a public key alone is refused. */
     list: (appId: AppId, limit = 20, skip = 0) =>
       request<FileListResponse>(
         config,
         appPath(appId, `/files?limit=${limit}&skip=${skip}`),
       ),
 
-    /** Upload a file. */
+    /**
+     * Upload a file. Requires an app-user session: a public key alone is refused (403).
+     * A file over 50 MiB is refused with 422; a body over the web server's limit is
+     * refused with 413 before it reaches Mozia.
+     */
     upload: (appId: AppId, file: Blob | File, filename?: string) => {
       const form = new FormData();
       form.append('file', file, filename ?? (file instanceof File ? file.name : 'file'));
@@ -47,12 +51,7 @@ export function createFiles(config: MoziaConfig) {
         headers,
       });
       if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        throw new MoziaError(
-          (body as { message?: string }).message ?? `Request failed: ${response.status}`,
-          response.status,
-          (body as { code?: string }).code,
-        );
+        throw await errorFromResponse(response);
       }
 
       return response.blob();
@@ -64,9 +63,9 @@ export function createFiles(config: MoziaConfig) {
       return `${base}${appPath(appId, `/files/${fileId}`)}`;
     },
 
-    /** Delete a file. */
+    /** Delete a file. An app user may delete only files they can write. */
     delete: (appId: AppId, fileId: number) =>
-      request<void>(config, appPath(appId, `/files/${fileId}`), {
+      request<DeleteResponse>(config, appPath(appId, `/files/${fileId}`), {
         method: 'DELETE',
       }),
   };

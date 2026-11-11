@@ -9,6 +9,13 @@ bumps the **minor** version.
 **Not published.** `0.2.0` is already on npm with different contents, so this work cannot ship
 under that number; `0.3.0` is the next version and the bump is mandatory rather than optional.
 
+**Release blockers — not test failures.** The source is verified (`npm run typecheck`,
+`npm test`, and the live suites against a disposable Core RC1). What stands between it and a
+release is outside the code: publishing `0.3.0` to npm; the licensing decision (npm's `0.2.0`
+metadata says MIT, this repository says Apache-2.0); and GitHub Actions, which currently refuses
+to start jobs for billing reasons, so CI has not run this branch. `@mozia/react-native` can
+regenerate its lockfile only after `0.3.0` is published.
+
 Dependents must move explicitly: `^0.2.0` does **not** match `0.3.0` under npm's caret rule for
 `0.x` versions.
 

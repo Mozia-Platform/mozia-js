@@ -88,10 +88,19 @@ Dependents must move explicitly: `^0.2.0` does **not** match `0.3.0` under npm's
   previously had no way to tell a dead transport from a quiet collection.
 - `onError` reports `REALTIME_SUBSCRIPTION_EXPIRED` when a heartbeat answers `active: false`, and
   heartbeats stop. The server had dropped the subscription; the SDK carried on as if subscribed.
+- `onReady` on `LiveQueryCallbacks`: called when the realtime channel is joined, and again each
+  time it is re-joined after the WebSocket recovers. `subscribe` resolving means the server
+  registered the subscription; `onReady` means events can arrive.
 - `MoziaError.retryAfter`, from the `Retry-After` header of a 429.
-- A `default` export condition, so CommonJS consumers — Jest in its default mode, `require()` in
-  Node — can load the package. With only `import` exported they failed with
-  `ERR_PACKAGE_PATH_NOT_EXPORTED`. Same file, same ESM build.
+- A `default` export condition. With only `import` exported, a CommonJS resolver could not find
+  the package at all (`ERR_PACKAGE_PATH_NOT_EXPORTED` in Node, `Cannot find module` in Jest 29
+  and 30, even with a transform configured). It points at the same ESM build, so the package is
+  still **ESM-only**; this makes it resolvable, not CommonJS. Measured:
+  - Node `require()`: works on Node 20.19+ and 22.12+ (built-in `require(esm)`); fails with
+    `ERR_REQUIRE_ESM` on 18.x, 20.18 and 22.11. `import()` works on all of them.
+  - Jest 29.7 / 30.5: works when `transformIgnorePatterns` lets `@mozia/js` be transformed
+    (babel-jest with Babel 7); the default config fails, because node_modules is not transformed.
+  - Not tested: React Native's own Jest preset, Metro, Hermes.
 - Contract tests against the Core RC1 source: query and cursor serialization, pagination
   metadata, file metadata, delete responses, error normalization, credential headers, package
   exports, and livequery's REST and channel handling with `pusher-js` replaced in-process.

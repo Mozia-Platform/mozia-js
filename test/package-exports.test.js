@@ -14,12 +14,19 @@ test('import resolves the public API', async () => {
   assert.equal(typeof mod.MoziaError, 'function');
 });
 
-test('require resolves too, instead of ERR_PACKAGE_PATH_NOT_EXPORTED', () => {
-  // CommonJS consumers -- Jest in its default mode, for one -- resolve with the
-  // "require"/"default" conditions. With only "import" exported they could not load the
-  // package at all.
-  const mod = createRequire(import.meta.url)('@mozia/js');
-  assert.equal(typeof mod.Mozia, 'function');
+// The package is ESM-only. The "default" condition makes it RESOLVABLE from CommonJS (without
+// it: ERR_PACKAGE_PATH_NOT_EXPORTED); whether require() can then LOAD it depends on the Node
+// version's require(esm) support, so assert exactly that rather than a blanket "works".
+const [major, minor] = process.versions.node.split('.').map(Number);
+const requireEsm = major > 22 || (major === 22 && minor >= 12) || (major === 20 && minor >= 19);
+
+test(`require() ${requireEsm ? 'loads' : 'is refused as ESM, not unresolvable,'} on Node ${process.versions.node}`, () => {
+  const req = createRequire(import.meta.url);
+  if (requireEsm) {
+    assert.equal(typeof req('@mozia/js').Mozia, 'function');
+  } else {
+    assert.throws(() => req('@mozia/js'), { code: 'ERR_REQUIRE_ESM' });
+  }
 });
 
 test('every exported path exists after a build, and types come first', () => {

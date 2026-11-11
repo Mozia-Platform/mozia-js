@@ -15,6 +15,11 @@ cd mozia-js && npm ci && npm run build && npm pack   # then: npm install ./mozia
 Requires Mozia Core 1.0 (`v1.0.0-rc1`) and a runtime with `fetch`, `FormData` and `Blob`
 (browsers, React Native, Node 18+).
 
+The package is **ESM only**. Use `import`. `require('@mozia/js')` works only where Node loads
+ES modules synchronously (Node 20.19+ or 22.12+). Under Jest, let it be transformed:
+`transformIgnorePatterns: ['/node_modules/(?!@mozia/js)']`; the default Jest configuration does
+not transform `node_modules` and cannot load it.
+
 ## Quick Start
 
 ```ts
@@ -158,7 +163,9 @@ Limitations in Core 1.0:
 - Delivery is **best effort and at most once**. There is no replay: events published while the
   socket is down are lost. Load the current rows with `records.query`, then apply events.
 - `subscribe` resolves when the server has registered the subscription. The WebSocket and
-  channel authorization complete afterwards; failures arrive on `onError` with code
+  channel authorization complete afterwards: `onReady` fires once the channel is joined — no
+  event can arrive before it — and again whenever it is re-joined after an outage. Failures
+  arrive on `onError` with code
   `FORBIDDEN` / `UNAUTHENTICATED` (permanent), `REALTIME_TRANSPORT_UNAVAILABLE` (the socket
   keeps retrying) or `REALTIME_SUBSCRIPTION_EXPIRED` (permanent; subscribe again).
 - There is no automatic renewal after an expiry or an authorization failure.

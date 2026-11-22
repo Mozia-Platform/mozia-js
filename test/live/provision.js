@@ -63,3 +63,17 @@ export const waitFor = async (predicate, ms = 8000) => {
   }
   return predicate();
 };
+
+// Core limits app signups to 10 a minute per IP (FortifyServiceProvider `app-signup`), and a
+// full live run signs up more users than that from one address. A suite's setup therefore
+// waits out the window once on a 429 instead of failing; any other error, or a second 429,
+// still fails. Core sends no Retry-After on that 429, so the wait is the window itself.
+export async function signupWithLimiterWait(client, appId, params, waitMs = 61000) {
+  try {
+    return await client.auth.signup(appId, params);
+  } catch (e) {
+    if (e?.status !== 429) throw e;
+    await new Promise((r) => setTimeout(r, (e.retryAfter ?? 0) * 1000 || waitMs));
+    return client.auth.signup(appId, params);
+  }
+}

@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Mozia, MoziaError } from '../../dist/index.js';
-import { provision } from './provision.js';
+import { provision, signupWithLimiterWait } from './provision.js';
 
 const BASE = process.env.MOZIA_LIVE_URL;
 
@@ -16,7 +16,7 @@ if (!BASE) {
   let env, anon, owner, reader, outsider;
   const open = { app_user_permissions: { create: true, read: true, update: true, delete: true } };
   const signup = async (name) => {
-    const res = await anon.auth.signup(env.appId, {
+    const res = await signupWithLimiterWait(anon, env.appId, {
       name, email: `${name.toLowerCase()}${Date.now()}${Math.random().toString(16).slice(2, 6)}@example.com`,
       password: 'Password123!', passwordConfirmation: 'Password123!',
     });

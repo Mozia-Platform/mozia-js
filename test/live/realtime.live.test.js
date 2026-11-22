@@ -8,7 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Mozia, MoziaError } from '../../dist/index.js';
-import { provision, waitFor } from './provision.js';
+import { provision, signupWithLimiterWait, waitFor } from './provision.js';
 
 const BASE = process.env.MOZIA_LIVE_URL;
 const PORT = process.env.MOZIA_LIVE_REVERB_PORT;
@@ -31,7 +31,7 @@ if (!BASE || !PORT) {
     });
     server = new Mozia({ serverURL: BASE, appKey: env.restKey });
     const anon = new Mozia({ serverURL: BASE, appKey: env.clientKey, ...realtime });
-    const res = await anon.auth.signup(env.appId, {
+    const res = await signupWithLimiterWait(anon, env.appId, {
       name: 'RT User', email: `rt${Date.now()}@example.com`,
       password: 'Password123!', passwordConfirmation: 'Password123!',
     });

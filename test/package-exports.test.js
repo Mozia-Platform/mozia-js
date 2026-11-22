@@ -36,3 +36,13 @@ test('every exported path exists after a build, and types come first', () => {
     assert.ok(existsSync(new URL(`../${target}`, import.meta.url)), target);
   }
 });
+
+// Tooling reads a dependency's manifest by name -- React Native's CLI and autolinking,
+// bundler plugins, `require('@mozia/js/package.json').version` in an app. Without the
+// subpath in `exports` that is ERR_PACKAGE_PATH_NOT_EXPORTED.
+test('the package manifest is reachable through exports', async () => {
+  const req = createRequire(import.meta.url);
+  assert.equal(req('@mozia/js/package.json').name, '@mozia/js');
+  const viaImport = await import('@mozia/js/package.json', { with: { type: 'json' } });
+  assert.equal(viaImport.default.version, pkg.version);
+});

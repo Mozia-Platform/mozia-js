@@ -139,6 +139,8 @@ deviceInfo?}`. The old shape was rejected with 422 on every call — the server 
 - `MoziaRecord` declares the other fields Core's `RecordResource` returns: `app_id`, `included`,
   `acl` and `created_by` (only to principals that may change the ACL) and `is_owner` (app-user
   sessions).
+- `@mozia/js/package.json` is exported, so tooling that reads a dependency's manifest by name
+  (React Native's CLI, bundler plugins) no longer fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`.
 - `NOTICE`, and `author`, `repository`, `homepage`, `bugs` and `engines` (`node >=18`) in the
   package metadata; the tarball now ships `LICENSE`, `NOTICE` and `CHANGELOG.md`. `prepack`
   builds `dist/`, so a pack from a clean checkout is never empty.

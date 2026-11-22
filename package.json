@@ -1,7 +1,7 @@
 {
   "name": "@mozia/js",
   "version": "0.3.0",
-  "description": "Mozia JavaScript/TypeScript SDK for MBaaS",
+  "description": "Mozia JavaScript/TypeScript SDK for Mozia Core 1.0 (MBaaS)",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -15,10 +15,14 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE"
   ],
   "scripts": {
     "build": "tsup src/index.ts --format esm --dts --clean",
+    "prepack": "npm run build",
     "dev": "tsup src/index.ts --format esm --dts --watch",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "lint": "tsc --noEmit",
@@ -32,11 +36,24 @@
     "sdk"
   ],
   "license": "Apache-2.0",
+  "author": "Mokhlas Hussein <contact@imokhles.com>",
+  "homepage": "https://github.com/Mozia-Platform/mozia-js#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Mozia-Platform/mozia-js.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Mozia-Platform/mozia-js/issues"
+  },
   "dependencies": {
     "pusher-js": "^8.4.0"
   },
   "devDependencies": {
     "tsup": "^8.3.5",
     "typescript": "^5.7.2"
+  },
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
   }
 }

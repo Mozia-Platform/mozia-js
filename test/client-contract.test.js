@@ -171,3 +171,28 @@ test('query values with Arabic, emoji and reserved characters are sent intact', 
   assert.equal(new URL(seen.url).searchParams.get('order'), '-created_at');
 });
 
+// --- files ------------------------------------------------------------------------------
+
+test('files.download prefers a JSON error body, so the server message survives', async () => {
+  respond({ status: 404, body: { success: false, message: 'Resource not found.', code: 'NOT_FOUND' } });
+  await assert.rejects(
+    () => client().withSession('tok').files.download(APP, 5),
+    (e) => e.status === 404 && e.message === 'Resource not found.',
+  );
+  assert.match(seen.headers.Accept, /^application\/json\b/);
+  assert.match(seen.headers.Accept, /application\/octet-stream/);
+});
+
+test('files.upload sends an optional file ACL as a JSON multipart field', async () => {
+  respond({ status: 201, body: { success: true, data: { id: 9 } } });
+  const acl = { read: { public: false, app_users: [3] }, write: { app_users: [3] } };
+  await client().withSession('tok').files.upload(APP, new Blob(['x']), 'a.txt', { acl });
+  assert.deepEqual(JSON.parse(seen.init.body.get('acl')), acl);
+  assert.ok(seen.init.body.get('file'));
+});
+
+test('files.upload without an ACL sends no acl field', async () => {
+  respond({ status: 201, body: { success: true, data: { id: 9 } } });
+  await client().withSession('tok').files.upload(APP, new Blob(['x']), 'a.txt');
+  assert.equal(seen.init.body.has('acl'), false);
+});

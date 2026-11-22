@@ -3,7 +3,7 @@
  * fails if any of them stops holding. Not runtime tests: these guard types.
  */
 import { Mozia } from '../../src/index';
-import type { DeleteResponse, File, QueryParams } from '../../src/index';
+import type { DeleteResponse, File, FileAcl, QueryParams } from '../../src/index';
 
 // --- the client accepts the realtime options livequery uses ---------------------------
 const realtime = new Mozia({
@@ -61,3 +61,13 @@ void deletes;
 // --- timeoutMs is an optional client option ------------------------------------------
 const timed = new Mozia({ serverURL: 'https://mozia.test', appKey: 'k', timeoutMs: 10_000 });
 void timed;
+
+// --- file upload ACL (UploadFileRequest: read{public,app_users}, write{app_users}) ------
+const fileAcl: FileAcl = { read: { public: false, app_users: [1] }, write: { app_users: [1] } };
+async function upload(m: Mozia): Promise<number> {
+  return (await m.files.upload(1, new Blob(['x']), 'a.txt', { acl: fileAcl })).data.id;
+}
+void upload;
+// @ts-expect-error a file ACL has no roles (UploadFileRequest refuses them)
+const badFileAcl: FileAcl = { read: { roles: ['admin'] } };
+void badFileAcl;

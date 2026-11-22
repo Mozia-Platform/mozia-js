@@ -1,6 +1,6 @@
-import { request, appPath, errorFromResponse, segment } from './client.js';
+import { request, appPath, errorFromResponse, segment, send } from './client.js';
 import type { MoziaConfig } from './client.js';
-import type { AppId, DeleteResponse, File as MoziaFile } from './types.js';
+import type { AppId, DeleteResponse, File as MoziaFile, FileUploadOptions } from './types.js';
 
 interface FileListResponse {
   data: MoziaFile[];
@@ -25,10 +25,16 @@ export function createFiles(config: MoziaConfig) {
      * Upload a file. Requires an app-user session: a public key alone is refused (403).
      * A file over 50 MiB is refused with 422; a body over the web server's limit is
      * refused with 413 before it reaches Mozia.
+     *
+     * Without `options.acl` the file is readable and writable by its uploader only. The
+     * ACL is sent as a JSON multipart field, the form Core decodes.
      */
-    upload: (appId: AppId, file: Blob | File, filename?: string) => {
+    upload: (appId: AppId, file: Blob | File, filename?: string, options: FileUploadOptions = {}) => {
       const form = new FormData();
       form.append('file', file, filename ?? (file instanceof File ? file.name : 'file'));
+      if (options.acl) {
+        form.append('acl', JSON.stringify(options.acl));
+      }
       return request<FileResponse>(config, appPath(appId, '/files'), {
         method: 'POST',
         body: form,
@@ -36,18 +42,24 @@ export function createFiles(config: MoziaConfig) {
       });
     },
 
-    /** Download a file using the configured app key and optional app-user session. */
+    /**
+     * Download a file using the configured app key and optional app-user session.
+     *
+     * Asks for JSON first: Core renders its error envelope (and so the server's message
+     * and code) only to a client that prefers JSON, while a successful download is the
+     * file's bytes whatever the Accept header says.
+     */
     download: async (appId: AppId, fileId: number): Promise<Blob> => {
       const base = config.serverURL.replace(/\/$/, '');
       const headers: Record<string, string> = {
-        Accept: 'application/octet-stream',
+        Accept: 'application/json, application/octet-stream;q=0.9, */*;q=0.8',
         'X-Mozia-App-Key': config.appKey,
       };
       if (config.sessionToken) {
         headers['X-Mozia-Session-Token'] = config.sessionToken;
       }
 
-      const response = await fetch(`${base}${appPath(appId, `/files/${segment(fileId)}`)}`, {
+      const response = await send(config, `${base}${appPath(appId, `/files/${segment(fileId)}`)}`, {
         headers,
       });
       if (!response.ok) {

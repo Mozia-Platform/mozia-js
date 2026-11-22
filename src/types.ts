@@ -191,3 +191,28 @@ export interface RecordFieldAccess {
 export interface RecordWriteOptions {
   acl?: RecordAcl;
 }
+
+/**
+ * File access control list, enforced server-side (Core `UploadFileRequest`). Narrower than
+ * a record ACL: no roles and no field access.
+ */
+export interface FileAcl {
+  read?: {
+    public?: boolean;
+    /** App user ids. */
+    app_users?: number[];
+    /** @deprecated Legacy alias: for files, Core reads these as app user ids too. Use `app_users`. */
+    users?: number[];
+  };
+  write?: {
+    /** App user ids. */
+    app_users?: number[];
+    /** @deprecated Legacy alias: for files, Core reads these as app user ids too. Use `app_users`. */
+    users?: number[];
+  };
+}
+
+/** Options accepted by `files.upload`. */
+export interface FileUploadOptions {
+  acl?: FileAcl;
+}

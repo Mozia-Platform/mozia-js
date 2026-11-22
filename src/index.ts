@@ -48,6 +48,8 @@ export type {
   DeleteResponse,
   DeviceInfo,
   File,
+  FileAcl,
+  FileUploadOptions,
   Installation,
   LoginParams,
   MoziaRecord as Record,

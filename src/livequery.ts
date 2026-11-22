@@ -36,17 +36,26 @@ export interface LiveQueryCallbacks {
   onReady?: () => void;
 }
 
-/** Extended config for LiveQuery (WebSocket). */
+/**
+ * Extended config for LiveQuery (WebSocket).
+ *
+ * The four `reverb*` options are optional for the HTTP-only client but REQUIRED by
+ * `livequery.subscribe`: there is no default Reverb key, host, port or scheme that matches
+ * a Core deployment, so a guess would only produce a socket that silently never connects.
+ * Take them from the server's operator (the Reverb app key is public).
+ */
 export interface LiveQueryConfig extends MoziaConfig {
-  /** Reverb/Pusher app key (defaults to 'mozia' for local dev). */
+  /** Reverb/Pusher app key (Core's `REVERB_APP_KEY`; public). */
   reverbKey?: string;
-  /** WebSocket host (e.g. reverb.your-server.com or localhost). */
+  /** WebSocket host clients connect to (e.g. `reverb.your-server.com`). */
   reverbHost?: string;
-  /** WebSocket port (default 6001). */
+  /** WebSocket port clients connect to (e.g. 443 behind a TLS proxy, or Reverb's own port). */
   reverbPort?: number;
-  /** Use wss (true) or ws (false). */
+  /** `true` for wss://, `false` for ws://. */
   reverbSecure?: boolean;
 }
+
+const REVERB_OPTIONS = ['reverbKey', 'reverbHost', 'reverbPort', 'reverbSecure'] as const;
 
 function getReverbConfig(config: LiveQueryConfig): {
   key: string;
@@ -54,13 +63,24 @@ function getReverbConfig(config: LiveQueryConfig): {
   port: number;
   secure: boolean;
 } {
-  const base = config.serverURL.replace(/\/$/, '');
-  const url = new URL(base);
+  const missing = REVERB_OPTIONS.filter((name) => {
+    const value = config[name];
+    if (name === 'reverbSecure') return typeof value !== 'boolean';
+    if (name === 'reverbPort') return typeof value !== 'number' || !Number.isFinite(value);
+    return typeof value !== 'string' || value === '';
+  });
+  if (missing.length > 0) {
+    throw new MoziaError(
+      `Realtime needs explicit Reverb connection options; missing: ${missing.join(', ')}.`,
+      0,
+      'REALTIME_NOT_CONFIGURED',
+    );
+  }
   return {
-    key: config.reverbKey ?? 'mozia',
-    host: config.reverbHost ?? url.hostname,
-    port: config.reverbPort ?? (url.protocol === 'https:' ? 443 : 6001),
-    secure: config.reverbSecure ?? url.protocol === 'https:',
+    key: config.reverbKey as string,
+    host: config.reverbHost as string,
+    port: config.reverbPort as number,
+    secure: config.reverbSecure as boolean,
   };
 }
 
@@ -79,6 +99,11 @@ function getReverbConfig(config: LiveQueryConfig): {
  *   connection keeps retrying; events published meanwhile are lost.
  * - `REALTIME_SUBSCRIPTION_EXPIRED`: the server no longer holds the subscription.
  *   Permanent — subscribe again to resume.
+ *
+ * The returned promise rejects with `REALTIME_NOT_CONFIGURED` (status 0, before any
+ * request) when a `reverb*` option is missing, and with the server's error — for example
+ * 503 `REALTIME_UNAVAILABLE` when the deployment has no realtime transport, or 404 when the
+ * collection is not open to this caller — when the REST registration is refused.
  *
  * @example
  * ```ts
@@ -102,6 +127,8 @@ export async function subscribe(
   query: { where?: Record<string, unknown>; order?: string } = {},
   callbacks: LiveQueryCallbacks = {},
 ): Promise<() => Promise<void>> {
+  // Validated first: a missing option must not leave a server-side subscription behind.
+  const reverb = getReverbConfig(config);
   const connectionId = createConnectionId();
   const res = await request<{
     data: { subscription_id: string; channel: string; collection: string };
@@ -118,7 +145,6 @@ export async function subscribe(
   const { subscription_id: subscriptionId, channel } = res.data;
 
   const Pusher = await import('pusher-js').then((m) => m.default);
-  const reverb = getReverbConfig(config);
 
   const pusher = new Pusher(reverb.key, {
     cluster: 'mt1',

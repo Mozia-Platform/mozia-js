@@ -57,7 +57,10 @@ function server({ heartbeat = { status: 200, body: { success: true, data: { acti
 // assertion would otherwise keep the test process alive indefinitely.
 beforeEach((t) => t.mock.timers.enable({ apis: ['setInterval'] }));
 
-const client = (over = {}) => new Mozia({ serverURL: 'https://mozia.test', appKey: 'mz_js_key', ...over }).withSession('tok');
+// Realtime takes its Reverb options explicitly (no invented key or port), so every client
+// here carries a complete set; the tests that need otherwise override it.
+const REVERB = { reverbKey: 'rk-test', reverbHost: 'ws.mozia.test', reverbPort: 8080, reverbSecure: false };
+const client = (over = {}) => new Mozia({ serverURL: 'https://mozia.test', appKey: 'mz_js_key', ...REVERB, ...over }).withSession('tok');
 
 test('livequery is exposed on the client', () => {
   assert.equal(typeof client().livequery.subscribe, 'function');
@@ -234,4 +237,30 @@ test('unsubscribe leaves the channel, disconnects, and releases the subscription
   t.mock.timers.tick(180_000);
   await new Promise((r) => setImmediate(r));
   assert.equal(calls.filter((c) => c.path.endsWith('/heartbeat')).length, 0, 'no heartbeat after unsubscribe');
+});
+
+test('subscribe without explicit Reverb options fails locally, before any request or socket', async () => {
+  for (const missing of ['reverbKey', 'reverbHost', 'reverbPort', 'reverbSecure']) {
+    server();
+    FakePusher.last = undefined;
+    await assert.rejects(
+      () => client({ [missing]: undefined }).livequery.subscribe(APP, 'notes'),
+      (e) => e instanceof MoziaError && e.status === 0 && e.code === 'REALTIME_NOT_CONFIGURED'
+        && e.message.includes(missing),
+    );
+    assert.equal(calls.length, 0, `no REST subscribe when ${missing} is missing`);
+    assert.equal(FakePusher.last, undefined, `no socket when ${missing} is missing`);
+  }
+});
+
+test('no key or port is invented: the socket uses exactly the options given', async () => {
+  server();
+  const unsubscribe = await client({ serverURL: 'https://api.mozia.test', reverbKey: 'k2', reverbHost: 'rt.mozia.test', reverbPort: 6002, reverbSecure: false })
+    .livequery.subscribe(APP, 'notes');
+  const o = FakePusher.last.options;
+  assert.equal(FakePusher.last.key, 'k2');
+  assert.equal(o.wsHost, 'rt.mozia.test');
+  assert.equal(o.wsPort, 6002);
+  assert.equal(o.forceTLS, false);
+  await unsubscribe();
 });

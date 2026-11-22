@@ -58,3 +58,6 @@ async function deletes(m: Mozia): Promise<string> {
   return record.message + stored.message;
 }
 void deletes;
+// --- timeoutMs is an optional client option ------------------------------------------
+const timed = new Mozia({ serverURL: 'https://mozia.test', appKey: 'k', timeoutMs: 10_000 });
+void timed;

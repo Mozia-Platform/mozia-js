@@ -69,3 +69,86 @@ test('the shipped bundle never names the server-key header', () => {
   assert.doesNotMatch(bundle, /X-Mozia-Api-Key/i);
 });
 
+// --- D3: error normalisation never crashes ----------------------------------------------
+
+test('a JSON null body is an error with a fallback message, not a TypeError', async () => {
+  respond({ status: 500, json: async () => null });
+  await assert.rejects(
+    () => client().records.query(APP, 3),
+    (e) => e instanceof MoziaError && e.status === 500 && e.code === 'SERVER_ERROR'
+      && e.message === 'Request failed: 500',
+  );
+});
+
+test('a null message and a non-string code fall back instead of leaking through', async () => {
+  respond({ status: 422, body: { success: false, message: null, code: 42, errors: 'nope' } });
+  await assert.rejects(
+    () => client().records.query(APP, 3),
+    (e) => e instanceof MoziaError && e.message === 'Request failed: 422'
+      && e.code === 'VALIDATION_ERROR' && e.errors === undefined,
+  );
+});
+
+test('a JSON array or string body is tolerated', async () => {
+  respond({ status: 502, body: ['bad gateway'] });
+  await assert.rejects(() => client().records.query(APP, 3), (e) => e.status === 502 && e.message === 'Request failed: 502');
+  respond({ status: 404, body: 'Not Found' });
+  await assert.rejects(() => client().records.query(APP, 3), (e) => e.code === 'NOT_FOUND');
+});
+
+test('Retry-After in HTTP-date form becomes seconds; an empty header is ignored', async () => {
+  const at = new Date(Date.now() + 30_000).toUTCString();
+  respond({ status: 429, headers: { 'Retry-After': at }, body: { message: 'Rate limit exceeded', code: 'RATE_LIMIT' } });
+  await assert.rejects(
+    () => client().records.query(APP, 3),
+    (e) => e.retryAfter >= 28 && e.retryAfter <= 30,
+  );
+  respond({ status: 429, headers: { 'Retry-After': '' }, body: { code: 'RATE_LIMIT' } });
+  await assert.rejects(() => client().records.query(APP, 3), (e) => e.retryAfter === undefined);
+});
+
+test('a successful response whose body is not JSON is a typed error, not a SyntaxError', async () => {
+  respond({ status: 200, json: async () => { throw new SyntaxError('Unexpected token <'); } });
+  await assert.rejects(
+    () => client().records.query(APP, 3),
+    (e) => e instanceof MoziaError && e.status === 200 && e.code === 'INVALID_RESPONSE',
+  );
+});
+
+// --- network failures and timeouts -----------------------------------------------------
+
+test('a network failure is a MoziaError NETWORK_ERROR with status 0 and the cause kept', async () => {
+  const cause = new TypeError('fetch failed');
+  respond({ onFetch: async () => { throw cause; } });
+  await assert.rejects(
+    () => client().records.query(APP, 3),
+    (e) => e instanceof MoziaError && e.status === 0 && e.code === 'NETWORK_ERROR' && e.cause === cause,
+  );
+});
+
+test('timeoutMs aborts a request that does not answer and reports TIMEOUT', async () => {
+  respond({
+    onFetch: (_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+    }),
+  });
+  const started = Date.now();
+  await assert.rejects(
+    () => client({ timeoutMs: 50 }).records.query(APP, 3),
+    (e) => e instanceof MoziaError && e.status === 0 && e.code === 'TIMEOUT',
+  );
+  assert.ok(Date.now() - started < 2000);
+});
+
+test('without timeoutMs no abort signal is attached (fetch keeps its own behaviour)', async () => {
+  respond({ body: { success: true, data: [] } });
+  await client().records.query(APP, 3);
+  assert.equal(seen.init.signal, undefined);
+});
+
+test('the SDK never retries on its own: one failed call is one request', async () => {
+  respond({ status: 503, body: { message: 'down', code: 'SERVICE_UNAVAILABLE' } });
+  await assert.rejects(() => client().records.query(APP, 3));
+  assert.equal(fetchCalls, 1);
+});
+

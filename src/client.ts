@@ -1,6 +1,12 @@
 import type { AppId } from './types.js';
 
-/** API error with status code and optional validation errors. */
+/**
+ * Every failure the SDK reports.
+ *
+ * `status` is the HTTP status, or `0` when no HTTP answer was involved: a network failure
+ * (`NETWORK_ERROR`), a timeout (`TIMEOUT`), a feature a client may not use
+ * (`CLIENT_UNSUPPORTED`), or a realtime condition detected on the client.
+ */
 export class MoziaError extends Error {
   constructor(
     message: string,
@@ -9,6 +15,8 @@ export class MoziaError extends Error {
     public errors?: Record<string, string[]>,
     /** Seconds to wait before retrying, from a `Retry-After` header (429 responses). */
     public retryAfter?: number,
+    /** The underlying error, for `NETWORK_ERROR` and `TIMEOUT`. */
+    public cause?: unknown,
   ) {
     super(message);
     this.name = 'MoziaError';
@@ -33,22 +41,79 @@ const STATUS_CODES: Record<number, string> = {
   503: 'SERVICE_UNAVAILABLE',
 };
 
-/** Builds a MoziaError from a failed response, whether or not its body is JSON. */
+/** `Retry-After` is either delta-seconds or an HTTP date (RFC 9110 §10.2.3). */
+function parseRetryAfter(value: string | null | undefined): number | undefined {
+  const raw = value?.trim();
+  if (!raw) return undefined;
+  if (/^\d+$/.test(raw)) return Number(raw);
+  const at = Date.parse(raw);
+  if (Number.isNaN(at)) return undefined;
+  return Math.max(0, Math.round((at - Date.now()) / 1000));
+}
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * Builds a MoziaError from a failed response, whatever its body is: Core's envelope
+ * `{success:false, message, code, errors?}`, a proxy's HTML page, an empty body, or JSON
+ * that is not an object. A missing or non-string field falls back instead of leaking
+ * through, so this never throws.
+ */
 export async function errorFromResponse(res: Response): Promise<MoziaError> {
-  const body = (await res.json().catch(() => ({}))) as {
-    message?: string;
-    code?: string;
-    errors?: Record<string, string[]>;
-  };
-  const retryAfter = Number(res.headers?.get?.('Retry-After') ?? NaN);
+  const parsed: unknown = await res.json().catch(() => undefined);
+  const body = isPlainObject(parsed) ? parsed : {};
+  const message = typeof body.message === 'string' && body.message !== '' ? body.message : undefined;
+  const code = typeof body.code === 'string' && body.code !== '' ? body.code : undefined;
+  const errors = isPlainObject(body.errors) ? (body.errors as Record<string, string[]>) : undefined;
 
   return new MoziaError(
-    body.message ?? `Request failed: ${res.status}`,
+    message ?? `Request failed: ${res.status}`,
     res.status,
-    body.code ?? STATUS_CODES[res.status],
-    body.errors,
-    Number.isFinite(retryAfter) ? retryAfter : undefined,
+    code ?? STATUS_CODES[res.status],
+    errors,
+    parseRetryAfter(res.headers?.get?.('Retry-After')),
   );
+}
+
+/**
+ * Sends one request with the client's timeout. A failure to get any HTTP answer becomes a
+ * `MoziaError` with status 0: `TIMEOUT` when `timeoutMs` elapsed, otherwise
+ * `NETWORK_ERROR`. Never retries — whether a write may be repeated is the caller's call.
+ */
+export async function send(config: MoziaConfig, url: string, init: RequestInit): Promise<Response> {
+  const timeoutMs = config.timeoutMs;
+  if (timeoutMs === undefined || timeoutMs <= 0) {
+    try {
+      return await fetch(url, init);
+    } catch (error) {
+      throw networkError(error);
+    }
+  }
+
+  // AbortController + setTimeout rather than AbortSignal.timeout: React Native and older
+  // browsers ship the former without the latter.
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (timedOut) {
+      throw new MoziaError(`Request timed out after ${timeoutMs} ms.`, 0, 'TIMEOUT', undefined, undefined, error);
+    }
+    throw networkError(error);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function networkError(error: unknown): MoziaError {
+  const detail = error instanceof Error && error.message ? `: ${error.message}` : '';
+  return new MoziaError(`Network request failed${detail}`, 0, 'NETWORK_ERROR', undefined, undefined, error);
 }
 
 /** Configuration for the Mozia client. */
@@ -73,6 +138,12 @@ export interface MoziaConfig {
    * `app_user_permissions.read`. Neither is granted by default.
    */
   sessionToken?: string;
+  /**
+   * Abort any request that has not answered within this many milliseconds, with a
+   * `MoziaError` coded `TIMEOUT`. Unset (the default) leaves the platform's fetch
+   * behaviour unchanged, which has no timeout of its own.
+   */
+  timeoutMs?: number;
 }
 
 /** Low-level request options. */
@@ -110,7 +181,7 @@ export async function request<T>(
   }
 
   const url = `${config.serverURL.replace(/\/$/, '')}${path}`;
-  const res = await fetch(url, {
+  const res = await send(config, url, {
     method: options.method ?? 'GET',
     headers,
     body: options.body,
@@ -124,7 +195,20 @@ export async function request<T>(
     return undefined as T;
   }
 
-  return res.json() as Promise<T>;
+  try {
+    return (await res.json()) as T;
+  } catch (error) {
+    // A 2xx whose body is not JSON comes from something in front of Mozia (a captive
+    // portal, a misrouted proxy), never from Core itself.
+    throw new MoziaError(
+      `Expected a JSON response, got something else (status ${res.status}).`,
+      res.status,
+      'INVALID_RESPONSE',
+      undefined,
+      undefined,
+      error,
+    );
+  }
 }
 
 /** Builds an app-scoped API path. */

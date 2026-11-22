@@ -152,6 +152,20 @@ if (!BASE) {
     await assert.rejects(() => gone.records.query(env.appId, env.collections.texts), (e) => e.code === 'NETWORK_ERROR' && e.status === 0);
   });
 
+  test('a non-numeric id is refused locally; sent by hand, Core answers a code-less 500', async () => {
+    await assert.rejects(
+      () => owner.client.records.query(env.appId, 'texts'),
+      (e) => e instanceof MoziaError && e.status === 0 && e.code === 'INVALID_ARGUMENT',
+    );
+    const raw = await fetch(`${BASE}/api/apps/${env.appId}/collections/texts/records`, {
+      headers: { Accept: 'application/json', 'X-Mozia-App-Key': env.clientKey,
+        'X-Mozia-Session-Token': owner.client.config.sessionToken },
+    });
+    const body = await raw.json().catch(() => null);
+    assert.equal(raw.status, 500);
+    assert.equal(body?.code, undefined);
+  });
+
   test('realtime without explicit Reverb options fails locally and registers nothing', async () => {
     await assert.rejects(
       () => owner.client.livequery.subscribe(env.appId, 'texts'),

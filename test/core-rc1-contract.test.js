@@ -186,12 +186,14 @@ test('a 429 without a body or Retry-After still has a code and no retryAfter', a
   );
 });
 
-test('push and functions answer as the server does; the SDK adds no privileged header', async () => {
+test('push and functions never reach the server from a client (D1); no privileged header exists', async () => {
+  // Core 1.0 serves them only to a server key (X-Mozia-Api-Key), which a client must never
+  // hold; the SDK therefore refuses locally instead of collecting a 401.
+  seen = undefined;
   respond({ status: 401, body: { success: false, message: 'Unauthenticated.', code: 'UNAUTHENTICATED' } });
-  await assert.rejects(() => client().push.send(APP, { title: 't', body: 'b' }), (e) => e.status === 401);
-  assert.equal('X-Mozia-Api-Key' in seen.headers, false);
-  await assert.rejects(() => client().functions.invoke(APP, 'f'), (e) => e.status === 401);
-  assert.equal('X-Mozia-Api-Key' in seen.headers, false);
+  await assert.rejects(() => client().push.send(APP, { title: 't', body: 'b' }), (e) => e.code === 'CLIENT_UNSUPPORTED' && e.status === 0);
+  await assert.rejects(() => client().functions.invoke(APP, 'f'), (e) => e.code === 'CLIENT_UNSUPPORTED' && e.status === 0);
+  assert.equal(seen, undefined, 'no request was sent');
 });
 
 // --- AppAuthController: signup response ---------------------------------------------

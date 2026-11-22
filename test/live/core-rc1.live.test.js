@@ -118,9 +118,20 @@ if (!BASE) {
     await assert.rejects(() => user.files.download(env.appId, file.id), (e) => e instanceof MoziaError && e.status === 404);
   });
 
-  test('push and functions are refused for this SDK, as documented', async () => {
-    await assert.rejects(() => user.push.send(env.appId, { title: 't', body: 'b' }), (e) => e.status === 401 && e.code === 'UNAUTHENTICATED');
-    await assert.rejects(() => user.functions.invoke(env.appId, 'any'), (e) => e.status === 401);
+  test('push and functions are refused locally (D1), and Core would refuse a client key anyway', async () => {
+    await assert.rejects(() => user.push.send(env.appId, { title: 't', body: 'b' }), (e) => e.status === 0 && e.code === 'CLIENT_UNSUPPORTED');
+    await assert.rejects(() => user.functions.invoke(env.appId, 'any'), (e) => e.status === 0 && e.code === 'CLIENT_UNSUPPORTED');
+    // What the server says to the same client credentials, sent by hand: 401 -- these
+    // routes are served only to a server key, which is why the SDK no longer asks.
+    for (const path of ['/push/send', '/functions/any']) {
+      const res = await fetch(`${BASE}/api/apps/${env.appId}${path}`, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json',
+          'X-Mozia-App-Key': env.clientKey, 'X-Mozia-Session-Token': user.config.sessionToken },
+        body: '{}',
+      });
+      assert.equal(res.status, 401, path);
+    }
   });
 
   test('logout revokes the session', async () => {

@@ -127,10 +127,15 @@ if (!BASE) {
   test('realtime refuses with 503 when no transport is configured', {
     skip: process.env.MOZIA_LIVE_REVERB_PORT ? 'a realtime transport is configured' : false,
   }, async () => {
-    const client = new Mozia({ serverURL: BASE, appKey: clientKey });
+    // Complete Reverb options (realtime refuses locally without them); the server answers
+    // before any socket would be opened, so their values do not matter here.
+    const client = new Mozia({
+      serverURL: BASE, appKey: clientKey,
+      reverbKey: 'unused', reverbHost: new URL(BASE).hostname, reverbPort: 1, reverbSecure: false,
+    });
     await assert.rejects(
       () => client.livequery.subscribe(appId, 'livenotes', {}, {}),
-      (e) => e?.status === 503 || /503|REALTIME_UNAVAILABLE/i.test(String(e)),
+      (e) => e instanceof MoziaError && e.status === 503 && e.code === 'REALTIME_UNAVAILABLE',
     );
   });
 }

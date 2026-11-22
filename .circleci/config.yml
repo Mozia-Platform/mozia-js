@@ -1,22 +1,32 @@
-# @mozia/js on CircleCI (CIRCLECI-ADOPTION-01).
+# @mozia/js on CircleCI.
 #
-# A companion to .github/workflows while GitHub Actions is unavailable (the organization's
-# included Actions allowance is exhausted). It runs the package's own scripts and changes
-# nothing about how the SDK is built, versioned or published. Nothing here publishes.
+# Runs the package's own scripts and changes nothing about how the SDK is built, versioned or
+# published. Nothing here publishes, tags or deploys.
 #
-# This configuration expects the SDK as it stands after PR #1 and #3 (0.3.0: an offline
-# suite under test/ and `npm test`). Merge it after them. On today's `develop` (0.1.0,
-# no test script) the offline job fails by design: a suite that does not exist cannot pass.
+# Job status (configure branch protection to require ONLY the first):
+# - REQUIRED       sdk-checks (Node 22.23.4): npm ci, typecheck, the offline suite (at least
+#                  84 tests, 0 failed, 0 skipped; JUnit agrees with TAP), the tarball contents
+#                  (LICENSE, NOTICE, README, CHANGELOG, dist), a clean consumer install of the
+#                  tarball (ESM import, require(), strict tsc against the shipped types) and
+#                  `npm audit --omit=dev`.
+# - INFORMATIONAL  compat-node24 (the whole offline suite on Node 24), compat-node20 (the
+#                  suites that do not need module mocking, plus the consumer check, on the
+#                  oldest Node with require(esm)) and audit-dev (all dependencies, including
+#                  build tooling that is never shipped). Read them; do not gate merges on them.
+# - MANUAL         live-qualification (Tier 2: PostgreSQL 16, no realtime transport; Tier 3:
+#                  plus Reverb and a realtime worker) against Mozia Core 1.0.0.
 #
 # Cost controls (CircleCI Free plan, Docker small = 5 credits/min):
-# - Tier 1 `checks` is the only automatic workflow, on the branches listed in the filter.
-# - Tier 2 (live, PostgreSQL 16) and Tier 3 (live + Reverb realtime) never run on a push:
-#   they need run_live_qualification=true on a manually triggered pipeline AND an approval.
+# - `checks` is the only automatic workflow, on the branches listed in its filter.
+# - Tiers 2 and 3 never run on a push: they need run_live_qualification=true on a manually
+#   triggered pipeline AND an approval.
 # - No orbs, no schedules, no parallelism, no Docker layer caching.
 #
-# Secrets: Tier 1 needs none. Tiers 2/3 read MOZIA_CORE_READ_TOKEN from the restricted
+# Secrets: the `checks` jobs need none. Tiers 2/3 read MOZIA_CORE_READ_TOKEN from the restricted
 # context `mozia-core-read` (a fine-grained token: Contents read-only on mozia-core, nothing
 # else). It is never written to disk or printed. Without it the job stops with a message.
+# EXTERNAL BLOCKER: that context does not exist in the Mozia-Platform CircleCI organization yet;
+# the owner must create it before the live tier can run.
 
 version: 2.1
 
@@ -24,25 +34,34 @@ parameters:
   run_live_qualification:
     type: boolean
     default: false
-    description: Run the live suites against a disposable Core RC1 (manual pipeline + approval).
+    description: Run the live suites against a disposable Mozia Core 1.0.0 (manual pipeline + approval).
   live_realtime:
     type: boolean
     default: false
     description: Also start Reverb and a realtime queue worker and run the realtime suite (Tier 3).
   core_sha:
     type: string
-    # rc/core-1.0.0-rc1, the qualified Core 1.0 RC1 the SDK was verified against.
-    default: 5faf65fe47f86c530abd787393fb76a37ccd849a
+    # Mozia-Platform/mozia-core main at the Core 1.0.0 release (3fd73f4). The RC1 commit this
+    # used to name (5faf65f) does not exist in the sanitized mozia-core repository.
+    default: 3fd73f4da3985c2c58a77a368c12f2d37638c1ef
     description: Exact mozia-core commit to qualify against.
 
-# Pinned exactly. Verified on Docker Hub (active, amd64) on 2026-11-14. Node 22.23.4 is the
-# version mozia-core's CircleCI installs.
+# Pinned exactly. Verified on Docker Hub on 2026-11-22. Node 22.23.4 is the version
+# mozia-core's CircleCI installs.
 executors:
   node:
     docker:
       - image: cimg/node:22.23.4
     resource_class: small
-  core-rc1:
+  node24:
+    docker:
+      - image: cimg/node:24.12.0
+    resource_class: small
+  node20:
+    docker:
+      - image: cimg/node:20.19.6
+    resource_class: small
+  core:
     docker:
       - image: cimg/php:8.4.27
       - image: cimg/postgres:16.15
@@ -57,12 +76,12 @@ commands:
     steps:
       - restore_cache:
           keys:
-            - npm-v1-node22.23.4-{{ checksum "package-lock.json" }}
+            - npm-v1-{{ .Environment.CIRCLE_JOB }}-{{ checksum "package-lock.json" }}
       - run:
           name: npm ci (from package-lock.json)
           command: npm ci --no-audit --no-fund
       - save_cache:
-          key: npm-v1-node22.23.4-{{ checksum "package-lock.json" }}
+          key: npm-v1-{{ .Environment.CIRCLE_JOB }}-{{ checksum "package-lock.json" }}
           paths:
             - ~/.npm
 
@@ -212,7 +231,7 @@ jobs:
           tap: test-results/offline.txt
       - node-suite-summary:
           file: test-results/offline.txt
-          min: 64
+          min: 84
       - run:
           name: Package contents (npm pack)
           command: |
@@ -221,34 +240,89 @@ jobs:
             npm pack --pack-destination test-results/pack --silent > /dev/null
             tarball=$(ls test-results/pack/*.tgz)
             tar -tzf "$tarball" | sort | tee test-results/pack/contents.txt
-            for f in package/package.json package/LICENSE package/README.md package/dist/index.js package/dist/index.d.ts; do
-              grep -qx "$f" test-results/pack/contents.txt || { echo "missing from the tarball: $f"; exit 1; }
-            done
-            if grep -E '^package/(test|src)/' test-results/pack/contents.txt; then echo "tests or sources in the tarball"; exit 1; fi
-            tar -xzOf "$tarball" package/package.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const p=JSON.parse(s);console.log("packed",p.name+"@"+p.version,"license",p.license)})'
+            printf '%s\n' package/CHANGELOG.md package/LICENSE package/NOTICE package/README.md \
+              package/dist/index.d.ts package/dist/index.js package/package.json > test-results/pack/expected.txt
+            diff -u test-results/pack/expected.txt test-results/pack/contents.txt \
+              || { echo "the tarball must contain exactly the files above"; exit 1; }
+            tar -xzOf "$tarball" package/package.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const p=JSON.parse(s);for(const k of ["license","author","repository","engines"]) if(!p[k]) throw new Error("package.json lacks "+k); if(p.license!=="Apache-2.0") throw new Error("license "+p.license); console.log("packed",p.name+"@"+p.version,"license",p.license)})'
       - run:
-          name: Clean consumer install (ESM import and require())
-          command: |
-            set -euo pipefail
-            tarball=$(cd test-results/pack && ls "$PWD"/*.tgz)
-            consumer=$(mktemp -d)
-            cd "$consumer"
-            npm init -y > /dev/null
-            npm install --no-audit --no-fund "$tarball"
-            node --input-type=module -e 'const m = await import("@mozia/js"); if (typeof m.Mozia !== "function") throw new Error("no Mozia export"); console.log("ESM import ok:", Object.keys(m).sort().join(","))'
-            # require() of an ESM package needs Node 20.19+/22.12+; this image is 22.23.4.
-            node -e 'const m = require("@mozia/js"); if (typeof m.Mozia !== "function") throw new Error("no Mozia export"); console.log("require() ok")'
-            npm audit --omit=dev --audit-level=low
+          name: Clean consumer install (ESM import, require(), strict tsc, prod audit)
+          command: bash scripts/consumer-check.sh "$(ls test-results/pack/*.tgz)" "$(mktemp -d)"
       - store_test_results:
           path: test-results/node
       - store_artifacts:
           path: test-results
           destination: sdk-checks
 
-  # Tiers 2 and 3: the opt-in live suites (test/live) against a disposable Core RC1 on
-  # PostgreSQL 16, started inside this job. Synthetic users only; nothing leaves the job.
+  # INFORMATIONAL: the whole offline suite on the newest Node the SDK is developed with.
+  compat-node24:
+    executor: node24
+    steps:
+      - checkout
+      - npm-ci
+      - record-environment
+      - run:
+          name: Build and offline suite on Node 24 (npm test)
+          command: |
+            set -uo pipefail
+            mkdir -p test-results
+            NODE_OPTIONS="--test-reporter=tap" npm test 2>&1 | tee test-results/offline-node24.txt
+            exit ${PIPESTATUS[0]}
+      - node-suite-summary:
+          file: test-results/offline-node24.txt
+          min: 84
+      - store_artifacts:
+          path: test-results
+          destination: compat-node24
+
+  # INFORMATIONAL: Node 20.19 runs the package (consumer check) but not the whole suite:
+  # `node --test` globs need Node 21+ and module mocking (the livequery suite) needs 22.3+.
+  # The shell expands the file list here, and the livequery suite is left out.
+  compat-node20:
+    executor: node20
+    steps:
+      - checkout
+      - npm-ci
+      - record-environment
+      - run:
+          name: Build and the offline suites that need no module mocking, on Node 20
+          command: |
+            set -uo pipefail
+            mkdir -p test-results
+            npm run build
+            files=$(ls test/*.test.js | grep -v livequery-contract)
+            node --test --test-reporter=tap $files 2>&1 | tee test-results/offline-node20.txt
+            exit ${PIPESTATUS[0]}
+      - node-suite-summary:
+          file: test-results/offline-node20.txt
+          min: 70
+      - run:
+          name: Clean consumer install on Node 20
+          command: |
+            set -euo pipefail
+            mkdir -p test-results/pack
+            npm pack --pack-destination test-results/pack --silent > /dev/null
+            bash scripts/consumer-check.sh "$(ls test-results/pack/*.tgz)" "$(mktemp -d)"
+      - store_artifacts:
+          path: test-results
+          destination: compat-node20
+
+  # INFORMATIONAL: every dependency, including build tooling (tsup/esbuild) that is never
+  # shipped. The shipped dependency tree is audited by sdk-checks, which is required.
+  audit-dev:
+    executor: node
+    steps:
+      - checkout
+      - npm-ci
+      - run:
+          name: npm audit (all dependencies)
+          command: npm audit --audit-level=low
+
+  # MANUAL. Tiers 2 and 3: the opt-in live suites (test/live) against a disposable Mozia
+  # Core 1.0.0 on PostgreSQL 16, started inside this job. Synthetic users only; nothing leaves
+  # the job.
   live-qualification:
-    executor: core-rc1
+    executor: core
     parameters:
       realtime:
         type: boolean
@@ -284,10 +358,10 @@ jobs:
             sudo tar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1
             node --version
       - run:
-          name: Core RC1 dependencies (composer install from composer.lock)
+          name: Core 1.0.0 dependencies (composer install from composer.lock)
           command: cd "$CORE_DIR" && composer install --no-interaction --prefer-dist --no-progress
       - run:
-          name: Core RC1 environment (throwaway values for this job only)
+          name: Core 1.0.0 environment (throwaway values for this job only)
           command: |
             set -euo pipefail
             cd "$CORE_DIR"
@@ -321,12 +395,12 @@ jobs:
             for i in $(seq 1 60); do curl -fs -o /dev/null "${MOZIA_LIVE_URL}/up" && break; sleep 1; done
             cd - > /dev/null
             mkdir -p test-results
-            node --test --test-concurrency=1 test/live/integration.live.test.js test/live/core-rc1.live.test.js test/live/acl.live.test.js \
-              2>&1 | tee test-results/live-a.txt
+            node --test --test-concurrency=1 test/live/integration.live.test.js test/live/core-rc1.live.test.js \
+              test/live/acl.live.test.js test/live/contract.live.test.js 2>&1 | tee test-results/live-a.txt
             exit ${PIPESTATUS[0]}
       - node-suite-summary:
           file: test-results/live-a.txt
-          min: 35
+          min: 47
       - when:
           condition: << parameters.realtime >>
           steps:
@@ -350,11 +424,13 @@ jobs:
                     MOZIA_LIVE_REVERB_START="cd ${CORE_DIR} && (nohup php artisan reverb:start --host=127.0.0.1 --port=18092 >> /tmp/reverb.log 2>&1 &) ; sleep 3" \
                     node --test --test-concurrency=1 test/live/*.live.test.js 2>&1 | tee test-results/live-b.txt
                   exit ${PIPESTATUS[0]}
-            # The one skip is by design: "503 with no transport" is covered without Reverb.
+            # Two skips by design: "503 with no transport" is covered without Reverb, and the
+            # rate-limit suite is opt-in (MOZIA_LIVE_RATE_LIMIT=1) because it spends the
+            # runner IP's failed-login budget.
             - node-suite-summary:
                 file: test-results/live-b.txt
-                min: 43
-                skipped: 1
+                min: 56
+                skipped: 2
       - run:
           name: Server logs (on failure)
           when: on_fail
@@ -373,14 +449,17 @@ workflows:
     when:
       not: << pipeline.parameters.run_live_qualification >>
     jobs:
-      - sdk-checks:
+      - sdk-checks: &checks-branches
           filters:
             branches:
               only:
                 - develop
                 - staging
                 - main
-                - /^(phase-0|fix|feat|chore|ci|security|brand|docs)\/.+/
+                - /^(phase-0|fix|feat|chore|ci|security|brand|docs|remediation)\/.+/
+      - compat-node24: *checks-branches
+      - compat-node20: *checks-branches
+      - audit-dev: *checks-branches
 
   # Tiers 2/3, manual only: trigger with run_live_qualification=true (and live_realtime=true
   # for Tier 3), then approve the hold.

@@ -152,3 +152,22 @@ test('the SDK never retries on its own: one failed call is one request', async (
   assert.equal(fetchCalls, 1);
 });
 
+// --- path segments are encoded ----------------------------------------------------------
+
+test('ids from untyped callers cannot escape their path segment', async () => {
+  respond({ body: { success: true, data: {} } });
+  await client().records.get('1/../../apps/9', '3?x=1', '11#frag');
+  const url = new URL(seen.url);
+  assert.equal(url.pathname, '/api/apps/1%2F..%2F..%2Fapps%2F9/collections/3%3Fx%3D1/records/11%23frag');
+  assert.equal(url.search, '');
+});
+
+test('query values with Arabic, emoji and reserved characters are sent intact', async () => {
+  const title = 'مرحبا بالعالم 👋 a&b=c+d #1 50% ?/';
+  respond({ body: { success: true, data: [] } });
+  await client().records.query(APP, 3, { where: { title }, order: '-created_at' });
+  const where = JSON.parse(new URL(seen.url).searchParams.get('where'));
+  assert.equal(where.title, title);
+  assert.equal(new URL(seen.url).searchParams.get('order'), '-created_at');
+});
+

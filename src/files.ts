@@ -1,4 +1,4 @@
-import { request, appPath, errorFromResponse } from './client.js';
+import { request, appPath, errorFromResponse, segment } from './client.js';
 import type { MoziaConfig } from './client.js';
 import type { AppId, DeleteResponse, File as MoziaFile } from './types.js';
 
@@ -47,7 +47,7 @@ export function createFiles(config: MoziaConfig) {
         headers['X-Mozia-Session-Token'] = config.sessionToken;
       }
 
-      const response = await fetch(`${base}${appPath(appId, `/files/${fileId}`)}`, {
+      const response = await fetch(`${base}${appPath(appId, `/files/${segment(fileId)}`)}`, {
         headers,
       });
       if (!response.ok) {
@@ -60,12 +60,12 @@ export function createFiles(config: MoziaConfig) {
     /** @deprecated A bare URL is not authenticated. Use download instead. */
     getUrl: (appId: AppId, fileId: number) => {
       const base = config.serverURL.replace(/\/$/, '');
-      return `${base}${appPath(appId, `/files/${fileId}`)}`;
+      return `${base}${appPath(appId, `/files/${segment(fileId)}`)}`;
     },
 
     /** Delete a file. An app user may delete only files they can write. */
     delete: (appId: AppId, fileId: number) =>
-      request<DeleteResponse>(config, appPath(appId, `/files/${fileId}`), {
+      request<DeleteResponse>(config, appPath(appId, `/files/${segment(fileId)}`), {
         method: 'DELETE',
       }),
   };

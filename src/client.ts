@@ -211,7 +211,15 @@ export async function request<T>(
   }
 }
 
+/**
+ * Encodes one path segment. Ids are typed as numbers, but an untyped caller can pass any
+ * string, and `1/../9` must not be able to address another app or resource.
+ */
+export function segment(value: string | number): string {
+  return encodeURIComponent(String(value));
+}
+
 /** Builds an app-scoped API path. */
 export function appPath(appId: AppId, path: string): string {
-  return `/api/apps/${appId}${path}`;
+  return `/api/apps/${segment(appId)}${path}`;
 }

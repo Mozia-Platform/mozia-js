@@ -1,4 +1,4 @@
-import { request, appPath } from './client.js';
+import { request, appPath, segment } from './client.js';
 import type { MoziaConfig } from './client.js';
 import type {
   AppId,
@@ -25,13 +25,13 @@ export function createRecords(config: MoziaConfig) {
       const query = qs.toString();
       return request<PaginatedResponse<MoziaRecord>>(
         config,
-        appPath(appId, `/collections/${collectionId}/records${query ? `?${query}` : ''}`),
+        appPath(appId, `/collections/${segment(collectionId)}/records${query ? `?${query}` : ''}`),
       );
     },
     get: (appId: AppId, collectionId: number, recordId: number) =>
       request<{ data: MoziaRecord }>(
         config,
-        appPath(appId, `/collections/${collectionId}/records/${recordId}`),
+        appPath(appId, `/collections/${segment(collectionId)}/records/${segment(recordId)}`),
       ),
     /**
      * Create a record. Requires an app-user session token — a public app key alone is
@@ -45,7 +45,7 @@ export function createRecords(config: MoziaConfig) {
     ) =>
       request<{ data: MoziaRecord }>(
         config,
-        appPath(appId, `/collections/${collectionId}/records`),
+        appPath(appId, `/collections/${segment(collectionId)}/records`),
         {
           method: 'POST',
           body: JSON.stringify(
@@ -63,7 +63,7 @@ export function createRecords(config: MoziaConfig) {
     ) =>
       request<{ data: MoziaRecord }>(
         config,
-        appPath(appId, `/collections/${collectionId}/records/${recordId}`),
+        appPath(appId, `/collections/${segment(collectionId)}/records/${segment(recordId)}`),
         {
           method: 'PUT',
           body: JSON.stringify(
@@ -85,7 +85,7 @@ export function createRecords(config: MoziaConfig) {
     ) =>
       request<{ data: MoziaRecord }>(
         config,
-        appPath(appId, `/collections/${collectionId}/records/${recordId}`),
+        appPath(appId, `/collections/${segment(collectionId)}/records/${segment(recordId)}`),
         {
           method: 'PATCH',
           body: JSON.stringify(
@@ -96,7 +96,7 @@ export function createRecords(config: MoziaConfig) {
     delete: (appId: AppId, collectionId: number, recordId: number) =>
       request<DeleteResponse>(
         config,
-        appPath(appId, `/collections/${collectionId}/records/${recordId}`),
+        appPath(appId, `/collections/${segment(collectionId)}/records/${segment(recordId)}`),
         { method: 'DELETE' },
       ),
   };

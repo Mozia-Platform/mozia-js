@@ -1,4 +1,4 @@
-/** App identifier (numeric ID or slug). */
+/** App identifier: the app's numeric id (a numeric string is accepted too). */
 export type AppId = number | string;
 
 /** Paginated API response. */

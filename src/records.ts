@@ -2,6 +2,7 @@ import { request, appPath } from './client.js';
 import type { MoziaConfig } from './client.js';
 import type {
   AppId,
+  DeleteResponse,
   MoziaRecord,
   PaginatedResponse,
   QueryParams,
@@ -93,7 +94,7 @@ export function createRecords(config: MoziaConfig) {
         },
       ),
     delete: (appId: AppId, collectionId: number, recordId: number) =>
-      request<void>(
+      request<DeleteResponse>(
         config,
         appPath(appId, `/collections/${collectionId}/records/${recordId}`),
         { method: 'DELETE' },

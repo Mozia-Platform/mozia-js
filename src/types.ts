@@ -40,16 +40,30 @@ export interface MoziaRecord {
   updated_at: string;
 }
 
-/** File from the API. */
+/**
+ * File metadata as the API returns it.
+ *
+ * The storage path is private and never returned, so there is no `path`. Fetch the bytes
+ * with `files.download`, which sends the credentials a bare URL cannot.
+ */
 export interface File {
   id: number;
   app_id: number;
+  /** The app user who uploaded the file; null when a server-side key uploaded it. */
+  app_user_id: number | null;
   filename: string;
-  /** Storage paths are private and omitted by the API. */
-  path?: string;
   mime_type: string;
   size: number;
+  /** Present only when the server loaded the uploader. */
+  app_user?: { id: number; name: string };
   created_at: string;
+  updated_at: string;
+}
+
+/** Body of a successful delete. The server answers 200 with a message, not 204. */
+export interface DeleteResponse {
+  success: boolean;
+  message: string;
 }
 
 /** App user session. */
@@ -62,8 +76,9 @@ export interface AppUser {
 
 /** Auth signup payload. */
 /**
- * Optional device metadata recorded against the session, and used to create or update
- * a push installation. Only these three fields are accepted by the server.
+ * Optional device metadata recorded against the session. The server also records an
+ * installation keyed by `deviceName`; it is not a push registration and carries no push
+ * token. Only these three fields are accepted by the server.
  */
 export interface DeviceInfo {
   deviceName?: string;

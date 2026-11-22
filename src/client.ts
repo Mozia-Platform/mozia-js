@@ -7,10 +7,48 @@ export class MoziaError extends Error {
     public status: number,
     public code?: string,
     public errors?: Record<string, string[]>,
+    /** Seconds to wait before retrying, from a `Retry-After` header (429 responses). */
+    public retryAfter?: number,
   ) {
     super(message);
     this.name = 'MoziaError';
   }
+}
+
+/**
+ * The code Mozia Core assigns to a status when it builds the error itself. Used only
+ * when the body carries no `code` — typically a 413 or 429 answered by a proxy in front
+ * of the server, whose body is HTML rather than Mozia's JSON envelope.
+ */
+const STATUS_CODES: Record<number, string> = {
+  400: 'BAD_REQUEST',
+  401: 'UNAUTHENTICATED',
+  403: 'FORBIDDEN',
+  404: 'NOT_FOUND',
+  409: 'CONFLICT',
+  413: 'PAYLOAD_TOO_LARGE',
+  422: 'VALIDATION_ERROR',
+  429: 'RATE_LIMIT',
+  500: 'SERVER_ERROR',
+  503: 'SERVICE_UNAVAILABLE',
+};
+
+/** Builds a MoziaError from a failed response, whether or not its body is JSON. */
+export async function errorFromResponse(res: Response): Promise<MoziaError> {
+  const body = (await res.json().catch(() => ({}))) as {
+    message?: string;
+    code?: string;
+    errors?: Record<string, string[]>;
+  };
+  const retryAfter = Number(res.headers?.get?.('Retry-After') ?? NaN);
+
+  return new MoziaError(
+    body.message ?? `Request failed: ${res.status}`,
+    res.status,
+    body.code ?? STATUS_CODES[res.status],
+    body.errors,
+    Number.isFinite(retryAfter) ? retryAfter : undefined,
+  );
 }
 
 /** Configuration for the Mozia client. */
@@ -79,12 +117,7 @@ export async function request<T>(
   });
 
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    const message =
-      (body as { message?: string }).message ?? `Request failed: ${res.status}`;
-    const code = (body as { code?: string }).code;
-    const errors = (body as { errors?: Record<string, string[]> }).errors;
-    throw new MoziaError(message, res.status, code, errors);
+    throw await errorFromResponse(res);
   }
 
   if (res.status === 204) {

@@ -9,6 +9,13 @@ bumps the **minor** version.
 **Not published.** `0.2.0` is already on npm with different contents, so this work cannot ship
 under that number; `0.3.0` is the next version and the bump is mandatory rather than optional.
 
+**Release blockers — not test failures.** The source is verified (`npm run typecheck`,
+`npm test`, and the live suites against a disposable Core RC1). What stands between it and a
+release is outside the code: publishing `0.3.0` to npm; the licensing decision (npm's `0.2.0`
+metadata says MIT, this repository says Apache-2.0); and GitHub Actions, which currently refuses
+to start jobs for billing reasons, so CI has not run this branch. `@mozia/react-native` can
+regenerate its lockfile only after `0.3.0` is published.
+
 Dependents must move explicitly: `^0.2.0` does **not** match `0.3.0` under npm's caret rule for
 `0.x` versions.
 
@@ -59,8 +66,14 @@ Dependents must move explicitly: `^0.2.0` does **not** match `0.3.0` under npm's
   which fields were hidden from whom.
 - **`LiveQueryEventPayload.record.data` is now optional.** A `record.removed` event carries only
   the id.
-- **`File.path` is now optional.** The server no longer returns the storage path; it was internal
-  layout and nothing a client can act on.
+- **`File.path` removed.** The server never returns the storage path; it was internal layout and
+  nothing a client can act on. Reading `file.path` is now a compile error rather than a value that
+  was always `undefined`. `File` gains the fields `FileResource` does return: `app_user_id`
+  (null for key uploads), `updated_at` and, when loaded, `app_user`.
+- **`push.send`, `push.register` and `functions.invoke` are deprecated.** They never worked from
+  this SDK: their routes accept only a secret key in `X-Mozia-Api-Key`, and the SDK sends the public
+  `X-Mozia-App-Key`, so every call was a 401. Core 1.0 also answers push with 501 and Cloud Code
+  with 503. The methods still exist and still send the same request.
 
 ### Added
 
@@ -74,6 +87,36 @@ Dependents must move explicitly: `^0.2.0` does **not** match `0.3.0` under npm's
   heartbeats. These previously failed silently — the subscription simply stopped delivering.
 - `record.removed` event, emitted when a record stops matching the query or stops being visible to
   the subscriber. Distinct from a delete, and previously indistinguishable from silence.
+- `Mozia` accepts the realtime options (`reverbKey`, `reverbHost`, `reverbPort`, `reverbSecure`).
+  `livequery` read them, but the constructor took `MoziaConfig`, so passing them — as the README
+  showed — did not compile.
+- `onError` now also reports `REALTIME_TRANSPORT_UNAVAILABLE`, once per outage, when the WebSocket
+  server cannot be reached. The REST subscription still succeeds in that case, so the subscriber
+  previously had no way to tell a dead transport from a quiet collection.
+- `onError` reports `REALTIME_SUBSCRIPTION_EXPIRED` when a heartbeat answers `active: false`, and
+  heartbeats stop. The server had dropped the subscription; the SDK carried on as if subscribed.
+- `onReady` on `LiveQueryCallbacks`: called when the realtime channel is joined, and again each
+  time it is re-joined after the WebSocket recovers. `subscribe` resolving means the server
+  registered the subscription; `onReady` means events can arrive.
+- `MoziaError.retryAfter`, from the `Retry-After` header of a 429.
+- A `default` export condition. With only `import` exported, a CommonJS resolver could not find
+  the package at all (`ERR_PACKAGE_PATH_NOT_EXPORTED` in Node, `Cannot find module` in Jest 29
+  and 30, even with a transform configured). It points at the same ESM build, so the package is
+  still **ESM-only**; this makes it resolvable, not CommonJS. Measured:
+  - Node `require()`: works on Node 20.19+ and 22.12+ (built-in `require(esm)`); fails with
+    `ERR_REQUIRE_ESM` on 18.x, 20.18 and 22.11. `import()` works on all of them.
+  - Jest 29.7 / 30.5: works when `transformIgnorePatterns` lets `@mozia/js` be transformed
+    (babel-jest with Babel 7); the default config fails, because node_modules is not transformed.
+  - Not tested: React Native's own Jest preset, Metro, Hermes.
+- Contract tests against the Core RC1 source: query and cursor serialization, pagination
+  metadata, file metadata, delete responses, error normalization, credential headers, package
+  exports, and livequery's REST and channel handling with `pusher-js` replaced in-process.
+  `npm test` now needs `--experimental-test-module-mocks` (Node 22.3+), which the script passes.
+- Live suites `test/live/core-rc1.live.test.js` and `test/live/realtime.live.test.js` for a
+  disposable server; the realtime one asserts events that actually arrived over a Reverb
+  WebSocket.
+- `DeleteResponse` type. `records.delete` and `files.delete` resolve to the `{ success, message }`
+  the server sends with its 200, instead of being typed `void`.
 - `files.download(appId, fileId)`, which fetches with the configured credentials instead of
   returning a URL the caller must decorate itself.
 - Optional `acl` on `records.create`, `records.update` and `records.patch`, with the `RecordAcl`
@@ -82,6 +125,10 @@ Dependents must move explicitly: `^0.2.0` does **not** match `0.3.0` under npm's
 
 ### Changed
 
+- A failed response without a `code` in its body — typically a 413 or 429 from a proxy, whose
+  body is HTML — now gets the code Core assigns to that status (`PAYLOAD_TOO_LARGE`,
+  `RATE_LIMIT`, …) instead of none. `files.download` builds its errors the same way, so it now
+  carries `errors` too.
 - Realtime subscriptions are authorized per connection and per app: `subscribe` sends
   `X-Connection-Id` and the Pusher auth endpoint is app-scoped.
 - `MoziaConfig` documentation no longer describes `appKey` as the REST API key. A client ships a
@@ -90,5 +137,6 @@ Dependents must move explicitly: `^0.2.0` does **not** match `0.3.0` under npm's
 
 ### Server requirement
 
-Needs a server with the collection permission model (FIX-02B / FIX-02B.1). Against an older server
+Verified against Mozia Core 1.0 (`v1.0.0-rc1`). Needs a server with the collection permission
+model (FIX-02B / FIX-02B.1). Against an older server
 the realtime auth endpoint and `X-Connection-Id` are not understood.

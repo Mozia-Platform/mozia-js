@@ -31,7 +31,6 @@ import { createFunctions } from "./functions.js";
 import { createPush } from "./push.js";
 import { createRecords } from "./records.js";
 import * as livequery from "./livequery.js";
-import type { MoziaConfig } from "./client.js";
 import type { LiveQueryConfig } from "./livequery.js";
 
 export { MoziaError, appPath } from "./client.js";
@@ -46,6 +45,7 @@ export type {
 export type {
   AppId,
   AppUser,
+  DeleteResponse,
   DeviceInfo,
   File,
   Installation,
@@ -60,9 +60,14 @@ export type {
   SignupParams,
 } from "./types.js";
 
-/** Main Mozia SDK client. */
+/**
+ * Main Mozia SDK client.
+ *
+ * Accepts the realtime connection options (`reverbKey`, `reverbHost`, `reverbPort`,
+ * `reverbSecure`) alongside the HTTP ones; they are used only by `livequery`.
+ */
 export class Mozia {
-  readonly config: MoziaConfig;
+  readonly config: LiveQueryConfig;
   readonly auth: ReturnType<typeof createAuth>;
   readonly records: ReturnType<typeof createRecords>;
   readonly files: ReturnType<typeof createFiles>;
@@ -77,7 +82,7 @@ export class Mozia {
     ) => ReturnType<typeof livequery.subscribe>;
   };
 
-  constructor(config: MoziaConfig) {
+  constructor(config: LiveQueryConfig) {
     this.config = config;
     this.auth = createAuth(config);
     this.records = createRecords(config);
@@ -87,7 +92,7 @@ export class Mozia {
     this.livequery = {
       subscribe: (appId, collection, query, callbacks) =>
         livequery.subscribe(
-          config as LiveQueryConfig,
+          config,
           appId,
           collection,
           query ?? {},

@@ -28,6 +28,12 @@ export interface LiveQueryCallbacks {
   onUpdate?: (record: MoziaRecord) => void;
   onLeave?: (record: MoziaRecord) => void;
   onError?: (error: MoziaError) => void;
+  /**
+   * Called when the channel is joined and events can arrive — and again each time it is
+   * re-joined after the WebSocket recovers from an outage. Until the first call, the
+   * subscription is registered with the server but not yet receiving events.
+   */
+  onReady?: () => void;
 }
 
 /** Extended config for LiveQuery (WebSocket). */
@@ -61,6 +67,18 @@ function getReverbConfig(config: LiveQueryConfig): {
 /**
  * Subscribe to realtime record changes for a collection with optional query.
  * Uses REST subscribe API + WebSocket (Pusher/Reverb protocol).
+ *
+ * Realtime is **Beta** in Mozia Core 1.0: delivery is best effort and at most once, and
+ * there is no replay. The returned promise resolves once the server has registered the
+ * subscription; channel authorization and the WebSocket connection complete afterwards.
+ * `callbacks.onReady` reports when events can arrive (and again after each recovery), and
+ * every later failure is reported through `callbacks.onError`:
+ *
+ * - `UNAUTHENTICATED` / `FORBIDDEN`: the channel or heartbeat was refused. Permanent.
+ * - `REALTIME_TRANSPORT_UNAVAILABLE`: the WebSocket server cannot be reached. The
+ *   connection keeps retrying; events published meanwhile are lost.
+ * - `REALTIME_SUBSCRIPTION_EXPIRED`: the server no longer holds the subscription.
+ *   Permanent — subscribe again to resume.
  *
  * @example
  * ```ts
@@ -132,6 +150,12 @@ export async function subscribe(
     updated_at: p.updated_at ?? '',
   });
 
+  // pusher-js re-subscribes every channel on each `connected`, so this fires on the first
+  // join and again after every recovery.
+  channelInstance.bind('pusher:subscription_succeeded', () => {
+    callbacks.onReady?.();
+  });
+
   channelInstance.bind('record.created', (data: LiveQueryEventPayload) => {
     callbacks.onEnter?.(toRecord(data.record, data.collection_id));
   });
@@ -149,6 +173,29 @@ export async function subscribe(
   });
 
   let permanentlyUnauthorized = false;
+
+  // Without this a WebSocket server that is down or misconfigured is silent: the REST
+  // subscription succeeds, no event ever arrives, and the caller cannot tell that from
+  // a collection nobody writes to. Reported once per outage; pusher-js keeps retrying.
+  pusher.connection.bind(
+    'state_change',
+    (states: { previous: string; current: string }) => {
+      if (
+        (states.current === 'unavailable' || states.current === 'failed') &&
+        states.previous !== 'unavailable' &&
+        states.previous !== 'failed'
+      ) {
+        callbacks.onError?.(
+          new MoziaError(
+            'Realtime transport is unreachable; events are not being delivered.',
+            0,
+            'REALTIME_TRANSPORT_UNAVAILABLE',
+          ),
+        );
+      }
+    },
+  );
+
   channelInstance.bind('pusher:subscription_error', (error: { status?: number }) => {
     const status = error.status ?? 403;
     const authError = new MoziaError(
@@ -174,7 +221,23 @@ export async function subscribe(
         method: 'POST',
         headers: { 'X-Connection-Id': connectionId },
       },
-    ).catch((error: unknown) => {
+    ).then((res) => {
+      // The server answers 200 with `active: false` once it has dropped the connection
+      // (for example after missed heartbeats). Its subscriptions are gone, so no event
+      // will arrive again on this channel.
+      if (res?.data?.active === false) {
+        permanentlyUnauthorized = true;
+        clearInterval(heartbeat);
+        pusher.disconnect();
+        callbacks.onError?.(
+          new MoziaError(
+            'Realtime subscription expired on the server; subscribe again to resume.',
+            0,
+            'REALTIME_SUBSCRIPTION_EXPIRED',
+          ),
+        );
+      }
+    }).catch((error: unknown) => {
       if (error instanceof MoziaError) {
         callbacks.onError?.(error);
         if (error.status === 401 || error.status === 403) {

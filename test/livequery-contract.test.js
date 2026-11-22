@@ -264,3 +264,14 @@ test('no key or port is invented: the socket uses exactly the options given', as
   assert.equal(o.forceTLS, false);
   await unsubscribe();
 });
+
+test('a non-integer app id is refused locally, before any request or socket', async () => {
+  server();
+  FakePusher.last = undefined;
+  await assert.rejects(
+    () => client().livequery.subscribe('my-app', 'notes'),
+    (e) => e instanceof MoziaError && e.status === 0 && e.code === 'INVALID_ARGUMENT',
+  );
+  assert.equal(calls.length, 0);
+  assert.equal(FakePusher.last, undefined);
+});

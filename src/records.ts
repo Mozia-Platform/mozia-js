@@ -1,4 +1,4 @@
-import { request, appPath, segment } from './client.js';
+import { request, appPath, idSegment } from './client.js';
 import type { MoziaConfig } from './client.js';
 import type {
   AppId,
@@ -11,7 +11,7 @@ import type {
 
 export function createRecords(config: MoziaConfig) {
   return {
-    query: (appId: AppId, collectionId: number, params: QueryParams = {}) => {
+    query: async (appId: AppId, collectionId: number, params: QueryParams = {}) => {
       const qs = new URLSearchParams();
       if (params.where) qs.set('where', JSON.stringify(params.where));
       if (params.order) qs.set('order', params.order);
@@ -25,19 +25,19 @@ export function createRecords(config: MoziaConfig) {
       const query = qs.toString();
       return request<PaginatedResponse<MoziaRecord>>(
         config,
-        appPath(appId, `/collections/${segment(collectionId)}/records${query ? `?${query}` : ''}`),
+        appPath(appId, `/collections/${idSegment(collectionId, 'collectionId')}/records${query ? `?${query}` : ''}`),
       );
     },
-    get: (appId: AppId, collectionId: number, recordId: number) =>
+    get: async (appId: AppId, collectionId: number, recordId: number) =>
       request<{ data: MoziaRecord }>(
         config,
-        appPath(appId, `/collections/${segment(collectionId)}/records/${segment(recordId)}`),
+        appPath(appId, `/collections/${idSegment(collectionId, 'collectionId')}/records/${idSegment(recordId, 'recordId')}`),
       ),
     /**
      * Create a record. Requires an app-user session token — a public app key alone is
      * not authorized to write. Without `options.acl` the record is owner-scoped.
      */
-    create: (
+    create: async (
       appId: AppId,
       collectionId: number,
       data: { [key: string]: unknown },
@@ -45,7 +45,7 @@ export function createRecords(config: MoziaConfig) {
     ) =>
       request<{ data: MoziaRecord }>(
         config,
-        appPath(appId, `/collections/${segment(collectionId)}/records`),
+        appPath(appId, `/collections/${idSegment(collectionId, 'collectionId')}/records`),
         {
           method: 'POST',
           body: JSON.stringify(
@@ -54,7 +54,7 @@ export function createRecords(config: MoziaConfig) {
         },
       ),
     /** Update a record. Only the record's creator may pass `options.acl`. */
-    update: (
+    update: async (
       appId: AppId,
       collectionId: number,
       recordId: number,
@@ -63,7 +63,7 @@ export function createRecords(config: MoziaConfig) {
     ) =>
       request<{ data: MoziaRecord }>(
         config,
-        appPath(appId, `/collections/${segment(collectionId)}/records/${segment(recordId)}`),
+        appPath(appId, `/collections/${idSegment(collectionId, 'collectionId')}/records/${idSegment(recordId, 'recordId')}`),
         {
           method: 'PUT',
           body: JSON.stringify(
@@ -76,7 +76,7 @@ export function createRecords(config: MoziaConfig) {
      * Resolves to the same server-side handler as `update`, so only the record's
      * creator may pass `options.acl`.
      */
-    patch: (
+    patch: async (
       appId: AppId,
       collectionId: number,
       recordId: number,
@@ -85,7 +85,7 @@ export function createRecords(config: MoziaConfig) {
     ) =>
       request<{ data: MoziaRecord }>(
         config,
-        appPath(appId, `/collections/${segment(collectionId)}/records/${segment(recordId)}`),
+        appPath(appId, `/collections/${idSegment(collectionId, 'collectionId')}/records/${idSegment(recordId, 'recordId')}`),
         {
           method: 'PATCH',
           body: JSON.stringify(
@@ -93,10 +93,10 @@ export function createRecords(config: MoziaConfig) {
           ),
         },
       ),
-    delete: (appId: AppId, collectionId: number, recordId: number) =>
+    delete: async (appId: AppId, collectionId: number, recordId: number) =>
       request<DeleteResponse>(
         config,
-        appPath(appId, `/collections/${segment(collectionId)}/records/${segment(recordId)}`),
+        appPath(appId, `/collections/${idSegment(collectionId, 'collectionId')}/records/${idSegment(recordId, 'recordId')}`),
         { method: 'DELETE' },
       ),
   };

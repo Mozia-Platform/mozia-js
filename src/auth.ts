@@ -52,7 +52,7 @@ export function createAuth(config: MoziaConfig) {
      * the server validates the exact contract and an unexpected key is dropped
      * silently, so sending the object as-is hides mistakes instead of surfacing them.
      */
-    signup: (appId: AppId, params: SignupParams) => {
+    signup: async (appId: AppId, params: SignupParams) => {
       const device = deviceInfoBody(params.deviceInfo);
 
       return request<AuthResponse>(config, appPath(appId, '/auth/signup'), {
@@ -68,7 +68,7 @@ export function createAuth(config: MoziaConfig) {
     },
 
     /** Log in an app user. */
-    login: (appId: AppId, params: LoginParams) => {
+    login: async (appId: AppId, params: LoginParams) => {
       const device = deviceInfoBody(params.deviceInfo);
 
       return request<AuthResponse>(config, appPath(appId, '/auth/login'), {
@@ -82,7 +82,7 @@ export function createAuth(config: MoziaConfig) {
     },
 
     /** Log out the current app user (requires session token). */
-    logout: (appId: AppId, deleteInstallation = false) =>
+    logout: async (appId: AppId, deleteInstallation = false) =>
       request<{ success: boolean; message?: string }>(
         config,
         appPath(appId, '/auth/logout'),
@@ -99,7 +99,7 @@ export function createAuth(config: MoziaConfig) {
     }),
 
     /** Get current app user (requires session token). */
-    me: (appId: AppId) =>
+    me: async (appId: AppId) =>
       request<MeResponse>(config, appPath(appId, '/auth/me')),
   };
 }

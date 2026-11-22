@@ -212,14 +212,34 @@ export async function request<T>(
 }
 
 /**
- * Encodes one path segment. Ids are typed as numbers, but an untyped caller can pass any
- * string, and `1/../9` must not be able to address another app or resource.
+ * Validates an id that becomes one path segment and returns it as a string.
+ *
+ * Core binds apps, collections, records and files by numeric id, and answers a non-numeric
+ * one with a code-less 500. Ids are typed as numbers, but an untyped caller can pass any
+ * value, so anything but a positive safe integer (or its plain decimal string) is refused
+ * locally with `INVALID_ARGUMENT` — which also means `1/../9` can never address another
+ * app's routes.
  */
-export function segment(value: string | number): string {
-  return encodeURIComponent(String(value));
+export function idSegment(value: unknown, name: string): string {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) {
+    return String(value);
+  }
+  if (typeof value === 'string' && /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value))) {
+    return value;
+  }
+  let shown: string;
+  try {
+    shown = typeof value === 'number' ? String(value) : (JSON.stringify(value) ?? String(value));
+  } catch {
+    shown = typeof value;
+  }
+  throw new MoziaError(`${name} must be a positive integer id; got ${shown}.`, 0, 'INVALID_ARGUMENT');
 }
 
-/** Builds an app-scoped API path. */
+/**
+ * Builds an app-scoped API path. Throws a `MoziaError` coded `INVALID_ARGUMENT` when `appId`
+ * is not a positive integer id (Core has no slug routes).
+ */
 export function appPath(appId: AppId, path: string): string {
-  return `/api/apps/${segment(appId)}${path}`;
+  return `/api/apps/${idSegment(appId, 'appId')}${path}`;
 }

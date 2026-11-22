@@ -1,4 +1,4 @@
-import { request, appPath, errorFromResponse, segment, send } from './client.js';
+import { request, appPath, errorFromResponse, idSegment, send } from './client.js';
 import type { MoziaConfig } from './client.js';
 import type { AppId, DeleteResponse, File as MoziaFile, FileUploadOptions } from './types.js';
 
@@ -15,11 +15,10 @@ interface FileResponse {
 export function createFiles(config: MoziaConfig) {
   return {
     /** List files. An app-user session sees only its own uploads; a public key alone is refused. */
-    list: (appId: AppId, limit = 20, skip = 0) =>
-      request<FileListResponse>(
-        config,
-        appPath(appId, `/files?limit=${limit}&skip=${skip}`),
-      ),
+    list: async (appId: AppId, limit = 20, skip = 0) => {
+      const qs = new URLSearchParams({ limit: String(limit), skip: String(skip) });
+      return request<FileListResponse>(config, appPath(appId, `/files?${qs.toString()}`));
+    },
 
     /**
      * Upload a file. Requires an app-user session: a public key alone is refused (403).
@@ -29,7 +28,7 @@ export function createFiles(config: MoziaConfig) {
      * Without `options.acl` the file is readable and writable by its uploader only. The
      * ACL is sent as a JSON multipart field, the form Core decodes.
      */
-    upload: (appId: AppId, file: Blob | File, filename?: string, options: FileUploadOptions = {}) => {
+    upload: async (appId: AppId, file: Blob | File, filename?: string, options: FileUploadOptions = {}) => {
       const form = new FormData();
       form.append('file', file, filename ?? (file instanceof File ? file.name : 'file'));
       if (options.acl) {
@@ -59,7 +58,7 @@ export function createFiles(config: MoziaConfig) {
         headers['X-Mozia-Session-Token'] = config.sessionToken;
       }
 
-      const response = await send(config, `${base}${appPath(appId, `/files/${segment(fileId)}`)}`, {
+      const response = await send(config, `${base}${appPath(appId, `/files/${idSegment(fileId, 'fileId')}`)}`, {
         headers,
       });
       if (!response.ok) {
@@ -69,15 +68,18 @@ export function createFiles(config: MoziaConfig) {
       return response.blob();
     },
 
-    /** @deprecated A bare URL is not authenticated. Use download instead. */
+    /**
+     * @deprecated A bare URL is not authenticated. Use download instead. Throws (it is
+     * synchronous) a `MoziaError` coded `INVALID_ARGUMENT` for an invalid id.
+     */
     getUrl: (appId: AppId, fileId: number) => {
       const base = config.serverURL.replace(/\/$/, '');
-      return `${base}${appPath(appId, `/files/${segment(fileId)}`)}`;
+      return `${base}${appPath(appId, `/files/${idSegment(fileId, 'fileId')}`)}`;
     },
 
     /** Delete a file. An app user may delete only files they can write. */
-    delete: (appId: AppId, fileId: number) =>
-      request<DeleteResponse>(config, appPath(appId, `/files/${segment(fileId)}`), {
+    delete: async (appId: AppId, fileId: number) =>
+      request<DeleteResponse>(config, appPath(appId, `/files/${idSegment(fileId, 'fileId')}`), {
         method: 'DELETE',
       }),
   };

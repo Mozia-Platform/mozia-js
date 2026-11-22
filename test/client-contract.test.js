@@ -152,14 +152,59 @@ test('the SDK never retries on its own: one failed call is one request', async (
   assert.equal(fetchCalls, 1);
 });
 
-// --- path segments are encoded ----------------------------------------------------------
+// --- ids are validated; query values are encoded ----------------------------------------
 
-test('ids from untyped callers cannot escape their path segment', async () => {
+// Core binds {app}, {collection}, {record} and {file} by numeric id, and a non-numeric one
+// is answered with a code-less 500 "Server Error" (PostgreSQL rejects the cast). So an id that
+// is not a positive integer is refused locally, before any request -- which also means a
+// string such as '1/../9' can never address another app's routes.
+const invalid = (name) => (e) =>
+  e instanceof MoziaError && e.status === 0 && e.code === 'INVALID_ARGUMENT' && e.message.startsWith(`${name} `);
+
+test('ids that are not positive integers are refused locally with INVALID_ARGUMENT', async () => {
   respond({ body: { success: true, data: {} } });
-  await client().records.get('1/../../apps/9', '3?x=1', '11#frag');
-  const url = new URL(seen.url);
-  assert.equal(url.pathname, '/api/apps/1%2F..%2F..%2Fapps%2F9/collections/3%3Fx%3D1/records/11%23frag');
-  assert.equal(url.search, '');
+  const c = client().withSession('tok');
+  await assert.rejects(() => c.records.get('1/../../apps/9', 3, 11), invalid('appId'));
+  await assert.rejects(() => c.records.get(7, '3?x=1', 11), invalid('collectionId'));
+  await assert.rejects(() => c.records.get(7, 3, '11#frag'), invalid('recordId'));
+  await assert.rejects(() => c.records.query(7, 'notes'), invalid('collectionId'));
+  for (const bad of [0, -1, 1.5, Number.NaN, '01', '', ' 7', 'abc', null, undefined, 2 ** 53]) {
+    await assert.rejects(() => c.records.query(bad, 3), invalid('appId'), `appId ${String(bad)}`);
+  }
+  await assert.rejects(() => c.records.create(7, 3.5, {}), invalid('collectionId'));
+  await assert.rejects(() => c.records.update(7, 3, 'x', {}), invalid('recordId'));
+  await assert.rejects(() => c.records.patch(7, 3, -2, {}), invalid('recordId'));
+  await assert.rejects(() => c.records.delete(7, 3, 'x'), invalid('recordId'));
+  await assert.rejects(() => c.files.download(7, 'x'), invalid('fileId'));
+  await assert.rejects(() => c.files.delete('my-app', 5), invalid('appId'));
+  await assert.rejects(() => c.files.list('my-app'), invalid('appId'));
+  await assert.rejects(() => c.files.upload('my-app', new Blob(['x']), 'a'), invalid('appId'));
+  await assert.rejects(() => c.auth.me('my-app'), invalid('appId'));
+  await assert.rejects(() => c.auth.login('my-app', { email: 'a@b.test', password: 'p' }), invalid('appId'));
+  assert.equal(fetchCalls, 0, 'nothing was sent');
+  assert.throws(() => c.files.getUrl(7, 'x'), invalid('fileId'));
+});
+
+test('numeric ids are accepted as numbers or as decimal strings', async () => {
+  respond({ body: { success: true, data: {} } });
+  await client().records.get('12', '3', 11);
+  assert.equal(new URL(seen.url).pathname, '/api/apps/12/collections/3/records/11');
+});
+
+test('files.list sends limit and skip as encoded query parameters', async () => {
+  respond({ body: { success: true, data: [] } });
+  await client().withSession('tok').files.list(APP, '5&x=1', 0);
+  const qs = new URL(seen.url).searchParams;
+  assert.equal(qs.get('limit'), '5&x=1');
+  assert.equal(qs.has('x'), false);
+});
+
+test('a code-less 500 such as Core\'s "Server Error" maps to SERVER_ERROR with its message', async () => {
+  respond({ status: 500, body: { message: 'Server Error' } });
+  await assert.rejects(
+    () => client().records.query(APP, 3),
+    (e) => e instanceof MoziaError && e.status === 500 && e.code === 'SERVER_ERROR' && e.message === 'Server Error',
+  );
 });
 
 test('query values with Arabic, emoji and reserved characters are sent intact', async () => {

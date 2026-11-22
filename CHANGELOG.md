@@ -181,9 +181,12 @@ deviceInfo?}`. The old shape was rejected with 422 on every call — the server 
 - Error bodies are parsed defensively: a JSON `null`, an array, a string, a `null` message or a
   non-string code fall back to `Request failed: <status>` and the status-derived code instead of
   throwing a `TypeError` or leaking through.
-- App, collection, record and file ids are encoded as single path segments, so an untyped
-  caller passing `'1/../9'` cannot address another app's routes. `AppId` no longer claims slugs:
-  Core binds apps by numeric id.
+- App, collection, record and file ids must be positive integers (numbers or decimal strings).
+  Anything else — a slug, a collection name, `'1/../9'` — rejects locally with `INVALID_ARGUMENT`
+  (status `0`) and sends nothing: Core binds these by numeric id and answers a non-numeric one
+  with a code-less 500, and an unvalidated string could address another app's routes.
+  `appPath` throws the same error. `AppId` no longer claims slugs. `files.list` sends `limit`
+  and `skip` as encoded query parameters.
 - `MoziaConfig` documentation no longer describes `appKey` as the REST API key. A client ships a
   public key type; writes need an app-user session; reads reach only the collections explicitly
   opened to the caller.

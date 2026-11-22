@@ -7,11 +7,13 @@ on:
       - develop
       - staging
       - main
+      - 'phase-0/**'
   pull_request:
-    branches:
-      - develop
-      - staging
-      - main
+
+# Read-only: nothing here needs to write to the repository, and a workflow that cannot
+# write cannot be turned into one that does by a pull request.
+permissions:
+  contents: read
 
 jobs:
   ci:
@@ -34,3 +36,9 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      # The suite asserts the exact request bodies the server validates -- signup in
+      # particular, where a missing password_confirmation is a 422. It runs against the
+      # built dist/, which is what a consumer actually gets.
+      - name: Test
+        run: npm test

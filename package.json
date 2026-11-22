@@ -1,6 +1,6 @@
 {
   "name": "@mozia/js",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Mozia JavaScript/TypeScript SDK for MBaaS",
   "type": "module",
   "main": "./dist/index.js",
@@ -20,7 +20,9 @@
     "build": "tsup src/index.ts --format esm --dts --clean",
     "dev": "tsup src/index.ts --format esm --dts --watch",
     "typecheck": "tsc --noEmit",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "npm run build && node --test \"test/*.test.js\"",
+    "test:live": "npm run build && node --test \"test/live/*.live.test.js\""
   },
   "keywords": [
     "mozia",
@@ -28,7 +30,10 @@
     "backend-as-a-service",
     "sdk"
   ],
-  "license": "MIT",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "pusher-js": "^8.4.0"
+  },
   "devDependencies": {
     "tsup": "^8.3.5",
     "typescript": "^5.7.2"

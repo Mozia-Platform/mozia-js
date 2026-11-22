@@ -5,6 +5,7 @@ export class MoziaError extends Error {
   constructor(
     message: string,
     public status: number,
+    public code?: string,
     public errors?: Record<string, string[]>,
   ) {
     super(message);
@@ -14,11 +15,25 @@ export class MoziaError extends Error {
 
 /** Configuration for the Mozia client. */
 export interface MoziaConfig {
-  /** Base URL of the Mozia API (e.g. https://api.mozia.io) */
+  /** Base URL of the Mozia API (e.g. https://your-mozia-server.com) */
   serverURL: string;
-  /** App Key (REST API Key) for authentication */
+  /**
+   * App key for authentication.
+   *
+   * In a client application this must be a PUBLIC key type (`javascript_key`,
+   * `client_key` or `dotnet_key`). Never ship a secret key — `rest_api_key`,
+   * `master_key`, `webhook_key` or `file_key` — in a bundle or binary: it carries write
+   * access to every record in the app and can be read straight out of the shipped code.
+   */
   appKey: string;
-  /** Optional session token for app user authentication */
+  /**
+   * App-user session token. REQUIRED for record writes and file uploads, which a public
+   * key alone is never authorized to perform.
+   *
+   * It also widens reads: a public key reads only collections granted
+   * `public_key_permissions.read`, while a session reads those granted
+   * `app_user_permissions.read`. Neither is granted by default.
+   */
   sessionToken?: string;
 }
 
@@ -67,8 +82,9 @@ export async function request<T>(
     const body = await res.json().catch(() => ({}));
     const message =
       (body as { message?: string }).message ?? `Request failed: ${res.status}`;
+    const code = (body as { code?: string }).code;
     const errors = (body as { errors?: Record<string, string[]> }).errors;
-    throw new MoziaError(message, res.status, errors);
+    throw new MoziaError(message, res.status, code, errors);
   }
 
   if (res.status === 204) {

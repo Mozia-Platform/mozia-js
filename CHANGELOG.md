@@ -38,13 +38,33 @@ Dependents must move explicitly: `^0.2.0` does **not** match `0.3.0` under npm's
 
   A record's creator is unaffected and never needed the ACL — the server admits them by
   `created_by`.
+
 - **`field_access.*.users` goes the other way: it still applies, to both id spaces.**
   `hidden_fields` and `readonly_fields` are restrictions, not grants, so making an ambiguous
-  entry name nobody would have *removed* a redaction and exposed a field. An ambiguous
+  entry name nobody would have _removed_ a redaction and exposed a field. An ambiguous
   restriction therefore applies to both principal types — over-redaction, never over-exposure.
 
   Nothing to change in your code, and no field becomes visible. A principal may be missing a
   field that the entry was not written for; migrating it to `app_users` restores the exact set.
+
+- **A query that filters or orders on a field hidden from you is refused with 422.**
+  `records.query` with a `where`, `order` or `cursor` naming a field that
+  `field_access.hidden_fields` redacts from the caller anywhere in that collection now
+  fails with `"This query filters or orders on a field that is not readable for you."`
+  It previously returned 200 — and the membership, total, ordering and cursor of that
+  result set were together a readout of the hidden value. The cursor was the worst of
+  them: it carried the value base64-encoded in plaintext.
+
+  **Loud**: a `MoziaError` with `status: 422`. But `QueryParams` is unchanged, so this
+  is the second break in 0.3.0 with no compile-time signal — a type checker will not
+  find it for you. Affects app-user sessions and dashboard principals; a request
+  carrying only an app key is unaffected, as are master and secret keys. A paging loop
+  stops on its first call rather than part way through.
+
+- **An `app_users` relation pulled in through `?include=` no longer returns `email` or
+  `email_verified_at` to an app-user session.** `name` is unchanged, and dashboard and
+  key principals still receive both. **Silent** — the keys are simply absent. The SDK
+  exposes no `include=` parameter, so this reaches only callers hand-building the URL.
 - **A record pulled in through `?include=` is now filtered by its own field ACL.**
   Included records previously returned `data` raw, bypassing `hidden_fields` entirely — a field
   hidden on a direct read was visible through a relation. This affects callers who did nothing
@@ -53,14 +73,16 @@ Dependents must move explicitly: `^0.2.0` does **not** match `0.3.0` under npm's
 
   The SDK does not expose an `include=` parameter, so this only reaches callers hand-building
   the URL.
+
 - **Signup now sends the payload the server actually validates.** `SignupParams` changes from
   `{email?, username?, password, data?}` to `{name, email, password, passwordConfirmation,
-  deviceInfo?}`. The old shape was rejected with 422 on every call — the server requires `name`
+deviceInfo?}`. The old shape was rejected with 422 on every call — the server requires `name`
   and `password_confirmation`, and has never accepted `username` or `data`. `LoginParams` likewise
   becomes `{email, password, deviceInfo?}`: `username` was never read.
 
   `passwordConfirmation` is required and is sent verbatim. The SDK does not copy `password` into
   it, so a mismatch is refused by the server rather than silently papered over.
+
 - **`LiveQueryEventPayload.record.acl` removed.** The realtime payload no longer carries the
   record's ACL — it told a subscriber which other app users could read and write the record, and
   which fields were hidden from whom.

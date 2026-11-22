@@ -1,4 +1,19 @@
-# @mozia/js
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/mozia-wordmark-panel.png">
+    <img src=".github/assets/mozia-wordmark.png" alt="Mozia" width="320">
+  </picture>
+</p>
+
+<p align="center">
+  <strong>Your Backend. Your Database. Your Hosting.</strong>
+</p>
+
+<p align="center">The JavaScript and TypeScript client for Mozia — auth, records, files, push, functions and live queries.</p>
+
+---
+
+> **Availability.** On npm at **0.2.0**. This branch declares **0.1.0**; the newer work lives on the stabilization branch. Check which version you have before relying on anything here.
 
 Mozia JavaScript/TypeScript SDK for MBaaS — a thin wrapper around the Mozia API.
 

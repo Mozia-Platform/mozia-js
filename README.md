@@ -9,26 +9,28 @@
   <strong>Your Backend. Your Database. Your Hosting.</strong>
 </p>
 
-<p align="center">The JavaScript and TypeScript client for Mozia — auth, records, files, push, functions and live queries.</p>
+<p align="center">The JavaScript and TypeScript client for Mozia — auth, records, files and live queries.</p>
 
 ---
 
-> **Availability.** On npm at **0.2.0**. This branch declares **0.1.0**; the newer work lives on the stabilization branch. Check which version you have before relying on anything here.
+> **Availability.** This branch is **0.3.0**, for Mozia Core 1.0.0. npm has only **0.2.0**, which predates the Core 1.0 contract. Check which version you have before relying on anything here.
 
 Mozia JavaScript/TypeScript SDK for MBaaS — a thin wrapper around the Mozia API.
 
 ## Installation
 
-**`0.3.0` is not published.** npm has `0.2.0`, which predates the Mozia Core 1.0 contract
-(its signup is refused with 422 on every call), so install this version from source:
+**`0.3.0` is not published yet.** npm has `0.2.0`, which predates the Mozia Core 1.0 contract
+(its signup is refused with 422 on every call), so until 0.3.0 is on npm, install it from a
+source checkout:
 
 ```bash
 git clone https://github.com/Mozia-Platform/mozia-js.git
 cd mozia-js && npm ci && npm run build && npm pack   # then: npm install ./mozia-js-0.3.0.tgz
 ```
 
-Requires Mozia Core 1.0 (`v1.0.0-rc1`) and a runtime with `fetch`, `FormData` and `Blob`
-(browsers, React Native, Node 18+).
+Requires Mozia Core 1.0.0 and a runtime with `fetch`, `FormData`, `Blob` and
+`AbortController` (browsers, React Native, Node 18+). Developing the SDK itself (`npm test`)
+needs Node 22.3+ (see `.nvmrc`).
 
 The package is **ESM only**. Use `import`. `require('@mozia/js')` works only where Node loads
 ES modules synchronously (Node 20.19+ or 22.12+). Under Jest, let it be transformed:
@@ -73,7 +75,7 @@ await client.records.patch(appId, collectionId, recordId, { status: 'archived' }
 await client.files.upload(appId, fileBlob, 'photo.jpg');
 const downloaded = await client.files.download(appId, fileId);
 
-// LiveQuery (realtime, Beta)
+// LiveQuery (realtime, Beta) — needs the Reverb options shown under "LiveQuery" below
 const unsubscribe = await client.livequery.subscribe(
   appId,
   'posts',
@@ -124,11 +126,26 @@ original client is not changed. `auth.logout` revokes the session server-side.
 
 ## Errors
 
-Every failed request rejects with `MoziaError`: `status`, `code`, `errors` (per-field
-messages on a 422) and `retryAfter` (seconds, on a 429 that sends `Retry-After`). `code` is
-the server's — `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `VALIDATION_ERROR`,
-`PAYLOAD_TOO_LARGE`, `RATE_LIMIT`, `SERVICE_UNAVAILABLE`, `REALTIME_UNAVAILABLE` and so on — or,
-when a proxy answered without Mozia's JSON body, the same code derived from the status.
+Every failed request rejects with `MoziaError`: `status`, `code`, `message`, `errors`
+(per-field messages on a 422) and `retryAfter` (seconds, on a 429 that sends `Retry-After`,
+in either the seconds or the HTTP-date form). `code` is the server's — `UNAUTHENTICATED`,
+`FORBIDDEN`, `NOT_FOUND`, `VALIDATION_ERROR`, `PAYLOAD_TOO_LARGE`, `RATE_LIMIT`,
+`SERVICE_UNAVAILABLE`, `REALTIME_UNAVAILABLE` and so on — or, when a proxy answered without
+Mozia's JSON body, the same code derived from the status. A missing or `null` message, an HTML
+body or an empty body never throws anything but a `MoziaError`.
+
+`status` is `0` when no HTTP answer was involved:
+
+| `code` | Meaning |
+|---|---|
+| `NETWORK_ERROR` | `fetch` got no answer (DNS, refused connection, CORS, offline). `cause` holds the platform error. |
+| `TIMEOUT` | No answer within `timeoutMs` (a client option; unset means no SDK timeout). |
+| `CLIENT_UNSUPPORTED` | A server-key feature called from a client (see below). No request was sent. |
+| `REALTIME_NOT_CONFIGURED` | `livequery.subscribe` without the Reverb options. No request was sent. |
+
+A 2xx answer whose body is not JSON (a captive portal, a misrouted proxy) rejects with
+`INVALID_RESPONSE` and that status. The SDK **never retries** a request on its own — whether a
+write may be repeated is your decision; on a 429 use `retryAfter` when the server sends it.
 
 A collection the caller may not read answers **404**, the same as one that does not exist.
 Deletes resolve to `{ success, message }`.
@@ -137,27 +154,35 @@ Deletes resolve to `{ success, message }`.
 
 - **Auth**: `signup`, `login`, `logout`, `me`, `withSession`
 - **Records**: `query`, `get`, `create`, `update`, `patch`, `delete`
-- **Files**: `list`, `upload`, `download`, `getUrl` (deprecated), `delete`
+- **Files**: `list`, `upload` (optional `{ acl }`), `download`, `getUrl` (deprecated), `delete`
 - **LiveQuery**: `subscribe` (realtime record events, Beta)
 
 Browser and mobile file operations require an authenticated app-user client created with
 `withSession(...)`: a public key alone cannot list, upload or read files, and an app user lists
 only their own uploads. File metadata never includes the storage path. A file over 50 MiB is
-refused with 422.
+refused with 422, and a request body over the server's limit with 413.
+
+An uploaded file is readable and writable by its uploader only, unless you pass an ACL:
+`files.upload(appId, blob, 'a.pdf', { acl: { read: { app_users: [42] } } })`. A file ACL has
+`read.public`, `read.app_users` and `write.app_users` — no roles and no field access.
 
 ### Not available from a client in Core 1.0
 
-`push.send`, `push.register` and `functions.invoke` remain for compatibility but are
-**deprecated**. Their routes are privileged and accept only a secret key in
-`X-Mozia-Api-Key`, which this SDK never sends, so they are refused with 401. Core 1.0 also
-has no push provider (`push/send` answers 501) and Cloud Code is disabled (503). Do not
-ship a secret key to work around this.
+Push, installations and Cloud Functions require a server key and are not available to client
+SDKs in Mozia Core 1.0. `push.send`, `push.register` and `functions.invoke` remain for source
+compatibility but are **deprecated**: they reject immediately with a `MoziaError` coded
+`CLIENT_UNSUPPORTED` (status `0`) and **send no request**. Core serves these routes only to a
+server key or a dashboard session — and even then push answers 501 `PUSH_UNAVAILABLE` and
+functions 503 `CLOUD_CODE_DISABLED`. This SDK has no way to send a server key, and you must not
+ship one in a client to work around this; call those routes from your own server instead.
 
 ### LiveQuery (Beta)
 
 Realtime needs a Pusher-protocol WebSocket server (Laravel Reverb) that the operator runs
 alongside Core; without one, `subscribe` rejects with 503 `REALTIME_UNAVAILABLE`. Pass its
-connection options to the client:
+connection options to the client. **All four are required** by `livequery.subscribe` — there is
+no default key, host, port or scheme that matches a Core deployment — and a missing one rejects
+with `REALTIME_NOT_CONFIGURED` before anything is sent:
 
 ```ts
 const mozia = new Mozia({
@@ -184,3 +209,7 @@ Limitations in Core 1.0:
   `FORBIDDEN` / `UNAUTHENTICATED` (permanent), `REALTIME_TRANSPORT_UNAVAILABLE` (the socket
   keeps retrying) or `REALTIME_SUBSCRIPTION_EXPIRED` (permanent; subscribe again).
 - There is no automatic renewal after an expiry or an authorization failure.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

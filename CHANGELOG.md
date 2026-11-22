@@ -10,11 +10,11 @@ bumps the **minor** version.
 under that number; `0.3.0` is the next version and the bump is mandatory rather than optional.
 
 **Release blockers — not test failures.** The source is verified (`npm run typecheck`,
-`npm test`, and the live suites against a disposable Core RC1). What stands between it and a
-release is outside the code: publishing `0.3.0` to npm; the licensing decision (npm's `0.2.0`
-metadata says MIT, this repository says Apache-2.0); and GitHub Actions, which currently refuses
-to start jobs for billing reasons, so CI has not run this branch. `@mozia/react-native` can
-regenerate its lockfile only after `0.3.0` is published.
+`npm test`, and the live suites against a disposable Mozia Core 1.0.0). What stands between it
+and a release is outside the code: merging the pull requests, publishing `0.3.0` to npm (whose
+`0.1.0`/`0.2.0` metadata says MIT; this package is Apache-2.0 from `0.3.0` on), and CI with access
+to Core for the live tier. `@mozia/react-native` can regenerate its lockfile only after `0.3.0`
+is published.
 
 Dependents must move explicitly: `^0.2.0` does **not** match `0.3.0` under npm's caret rule for
 `0.x` versions.
@@ -92,10 +92,21 @@ deviceInfo?}`. The old shape was rejected with 422 on every call — the server 
   nothing a client can act on. Reading `file.path` is now a compile error rather than a value that
   was always `undefined`. `File` gains the fields `FileResource` does return: `app_user_id`
   (null for key uploads), `updated_at` and, when loaded, `app_user`.
-- **`push.send`, `push.register` and `functions.invoke` are deprecated.** They never worked from
-  this SDK: their routes accept only a secret key in `X-Mozia-Api-Key`, and the SDK sends the public
-  `X-Mozia-App-Key`, so every call was a 401. Core 1.0 also answers push with 501 and Cloud Code
-  with 503. The methods still exist and still send the same request.
+- **`push.send`, `push.register` and `functions.invoke` are deprecated and fail locally.** They
+  never worked from this SDK: Core 1.0 serves those routes only to a server key (or a dashboard
+  session), which a client must never hold, so every call was a 401 — and even with a server key
+  push answers 501 and Cloud Code 503. The methods keep their signatures for source compatibility
+  but now reject immediately with a `MoziaError` coded `CLIENT_UNSUPPORTED`, status `0`, and send
+  **no request**. Code that caught the old 401 should check `code` instead.
+- **`livequery.subscribe` requires `reverbKey`, `reverbHost`, `reverbPort` and `reverbSecure`.**
+  The defaults it used (key `'mozia'`, port 6001 over http) match no Core deployment and produced
+  a socket that could never connect. A missing option now rejects with
+  `REALTIME_NOT_CONFIGURED` (status `0`) before any request, so no server-side subscription is
+  left behind.
+- **Failures without an HTTP answer are `MoziaError`s.** A network failure rejects with code
+  `NETWORK_ERROR`, status `0` and the platform error as `cause`, instead of the platform's own
+  `TypeError`; a 2xx whose body is not JSON rejects with `INVALID_RESPONSE` instead of a
+  `SyntaxError`.
 
 ### Added
 
@@ -120,7 +131,17 @@ deviceInfo?}`. The old shape was rejected with 422 on every call — the server 
 - `onReady` on `LiveQueryCallbacks`: called when the realtime channel is joined, and again each
   time it is re-joined after the WebSocket recovers. `subscribe` resolving means the server
   registered the subscription; `onReady` means events can arrive.
-- `MoziaError.retryAfter`, from the `Retry-After` header of a 429.
+- `MoziaError.retryAfter`, from the `Retry-After` header of a 429 (seconds or HTTP-date form).
+- `timeoutMs` client option: a request with no answer within it rejects with `TIMEOUT`. Unset
+  (the default), no timeout is added. The SDK still never retries on its own.
+- Optional `{ acl }` on `files.upload`, with the `FileAcl` and `FileUploadOptions` types, sent as
+  the JSON multipart field Core decodes. Without it a file stays uploader-only.
+- `MoziaRecord` declares the other fields Core's `RecordResource` returns: `app_id`, `included`,
+  `acl` and `created_by` (only to principals that may change the ACL) and `is_owner` (app-user
+  sessions).
+- `NOTICE`, and `author`, `repository`, `homepage`, `bugs` and `engines` (`node >=18`) in the
+  package metadata; the tarball now ships `LICENSE`, `NOTICE` and `CHANGELOG.md`. `prepack`
+  builds `dist/`, so a pack from a clean checkout is never empty.
 - A `default` export condition. With only `import` exported, a CommonJS resolver could not find
   the package at all (`ERR_PACKAGE_PATH_NOT_EXPORTED` in Node, `Cannot find module` in Jest 29
   and 30, even with a transform configured). It points at the same ESM build, so the package is
@@ -153,12 +174,22 @@ deviceInfo?}`. The old shape was rejected with 422 on every call — the server 
   carries `errors` too.
 - Realtime subscriptions are authorized per connection and per app: `subscribe` sends
   `X-Connection-Id` and the Pusher auth endpoint is app-scoped.
+- `files.download` asks for JSON first (`Accept: application/json, application/octet-stream`).
+  Core renders its error envelope only to a client that prefers JSON, so a refused download used
+  to arrive as an HTML page and the error carried only `Request failed: 404`; it now carries the
+  server's message and code. A successful download is unchanged.
+- Error bodies are parsed defensively: a JSON `null`, an array, a string, a `null` message or a
+  non-string code fall back to `Request failed: <status>` and the status-derived code instead of
+  throwing a `TypeError` or leaking through.
+- App, collection, record and file ids are encoded as single path segments, so an untyped
+  caller passing `'1/../9'` cannot address another app's routes. `AppId` no longer claims slugs:
+  Core binds apps by numeric id.
 - `MoziaConfig` documentation no longer describes `appKey` as the REST API key. A client ships a
   public key type; writes need an app-user session; reads reach only the collections explicitly
   opened to the caller.
 
 ### Server requirement
 
-Verified against Mozia Core 1.0 (`v1.0.0-rc1`). Needs a server with the collection permission
-model (FIX-02B / FIX-02B.1). Against an older server
+Verified against Mozia Core 1.0.0 (`3fd73f4`), offline and live (PostgreSQL 16, with and
+without Reverb). Needs a server with the collection permission model (FIX-02B / FIX-02B.1). Against an older server
 the realtime auth endpoint and `X-Connection-Id` are not understood.

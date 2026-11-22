@@ -239,9 +239,10 @@ jobs:
             mkdir -p test-results/pack
             npm pack --pack-destination test-results/pack --silent > /dev/null
             tarball=$(ls test-results/pack/*.tgz)
-            tar -tzf "$tarball" | sort | tee test-results/pack/contents.txt
+            tar -tzf "$tarball" | LC_ALL=C sort | tee test-results/pack/contents.txt
             printf '%s\n' package/CHANGELOG.md package/LICENSE package/NOTICE package/README.md \
-              package/dist/index.d.ts package/dist/index.js package/package.json > test-results/pack/expected.txt
+              package/dist/index.d.ts package/dist/index.js package/package.json \
+              | LC_ALL=C sort > test-results/pack/expected.txt
             diff -u test-results/pack/expected.txt test-results/pack/contents.txt \
               || { echo "the tarball must contain exactly the files above"; exit 1; }
             tar -xzOf "$tarball" package/package.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const p=JSON.parse(s);for(const k of ["license","author","repository","engines"]) if(!p[k]) throw new Error("package.json lacks "+k); if(p.license!=="Apache-2.0") throw new Error("license "+p.license); console.log("packed",p.name+"@"+p.version,"license",p.license)})'

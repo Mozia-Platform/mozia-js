@@ -3,7 +3,7 @@
  * fails if any of them stops holding. Not runtime tests: these guard types.
  */
 import { Mozia } from '../../src/index';
-import type { DeleteResponse, File, FileAcl, QueryParams } from '../../src/index';
+import type { DeleteResponse, File, FileAcl, QueryParams, Record as MoziaRecord } from '../../src/index';
 
 // --- the client accepts the realtime options livequery uses ---------------------------
 const realtime = new Mozia({
@@ -58,9 +58,20 @@ async function deletes(m: Mozia): Promise<string> {
   return record.message + stored.message;
 }
 void deletes;
-// --- timeoutMs is an optional client option ------------------------------------------
-const timed = new Mozia({ serverURL: 'https://mozia.test', appKey: 'k', timeoutMs: 10_000 });
-void timed;
+
+// --- RecordResource fields a client may receive ----------------------------------------
+async function recordFields(m: Mozia): Promise<void> {
+  const { data } = await m.records.get(1, 1, 1);
+  const owner: boolean | undefined = data.is_owner;
+  const creator: number | null | undefined = data.created_by;
+  const app: number | undefined = data.app_id;
+  const readers: number[] | undefined = data.acl?.read?.app_users;
+  const included: Record<string, unknown> | undefined = data.included;
+  void owner; void creator; void app; void readers; void included;
+}
+void recordFields;
+const r: MoziaRecord = { id: 1, collection_id: 1, data: {}, created_at: '', updated_at: '' };
+void r;
 
 // --- file upload ACL (UploadFileRequest: read{public,app_users}, write{app_users}) ------
 const fileAcl: FileAcl = { read: { public: false, app_users: [1] }, write: { app_users: [1] } };
@@ -71,3 +82,7 @@ void upload;
 // @ts-expect-error a file ACL has no roles (UploadFileRequest refuses them)
 const badFileAcl: FileAcl = { read: { roles: ['admin'] } };
 void badFileAcl;
+
+// --- timeoutMs is an optional client option ------------------------------------------
+const timed = new Mozia({ serverURL: 'https://mozia.test', appKey: 'k', timeoutMs: 10_000 });
+void timed;

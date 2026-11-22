@@ -31,11 +31,25 @@ export interface QueryParams {
   include_total?: boolean;
 }
 
-/** Record from the API. */
+/** Record from the API (Core `RecordResource`). */
 export interface MoziaRecord {
   id: number;
+  /** Always present on REST responses; absent on records built from realtime events. */
+  app_id?: number;
   collection_id: number;
+  /** The record's fields, minus any `field_access.hidden_fields` hidden from the caller. */
   data: Record<string, unknown>;
+  /** Present when the request asked for relations with `?include=`. */
+  included?: Record<string, unknown>;
+  /**
+   * The record's ACL. Returned only to principals that may change it — for an app user,
+   * the record's creator — and omitted for everyone else.
+   */
+  acl?: RecordAcl | null;
+  /** For an app-user session: whether this user created the record (and so may change its ACL). */
+  is_owner?: boolean;
+  /** The creating app user's id; returned only where `acl` is. */
+  created_by?: number | null;
   created_at: string;
   updated_at: string;
 }

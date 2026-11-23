@@ -12,8 +12,9 @@ consumer=${2:-$(mktemp -d)}
 mkdir -p "$consumer"
 cd "$consumer"
 
-# The type check uses the TypeScript version the SDK itself is built with.
-tsv=$(node -p "require('$sdk/node_modules/typescript/package.json').version")
+# The type check uses the TypeScript version the SDK itself is built with, read from the
+# lockfile so the check also runs where only the production dependencies are installed.
+tsv=$(node -p "require('$sdk/package-lock.json').packages['node_modules/typescript'].version")
 
 npm init -y > /dev/null
 npm pkg set type=module private=true > /dev/null

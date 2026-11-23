@@ -9,9 +9,10 @@
 #                  (LICENSE, NOTICE, README, CHANGELOG, dist), a clean consumer install of the
 #                  tarball (ESM import, require(), strict tsc against the shipped types) and
 #                  `npm audit --omit=dev`.
-# - INFORMATIONAL  compat-node24 (the whole offline suite on Node 24), compat-node20 (the
-#                  suites that do not need module mocking, plus the consumer check, on the
-#                  oldest Node with require(esm)) and audit-dev (all dependencies, including
+# - INFORMATIONAL  compat-node24 (the whole offline suite on Node 24), compat-node20 and
+#                  compat-node18 (the tarball sdk-checks packed, on the oldest Nodes the
+#                  package supports: the suites that need no module mocking run against its
+#                  dist/, plus the consumer check) and audit-dev (all dependencies, including
 #                  build tooling that is never shipped). Read them; do not gate merges on them.
 # - MANUAL         live-qualification (Tier 2: PostgreSQL 16, no realtime transport; Tier 3:
 #                  plus Reverb and a realtime worker) against Mozia Core 1.0.0.
@@ -48,6 +49,7 @@ parameters:
 
 # Pinned exactly. Verified on Docker Hub on 2026-11-22. Node 22.23.4 is the version
 # mozia-core's CircleCI installs.
+# Node 18.20.8 is the last 18.x release (engines: node >=18).
 executors:
   node:
     docker:
@@ -56,10 +58,6 @@ executors:
   node24:
     docker:
       - image: cimg/node:24.12.0
-    resource_class: small
-  node20:
-    docker:
-      - image: cimg/node:20.19.6
     resource_class: small
   core:
     docker:
@@ -249,6 +247,17 @@ jobs:
       - run:
           name: Clean consumer install (ESM import, require(), strict tsc, prod audit)
           command: bash scripts/consumer-check.sh "$(ls test-results/pack/*.tgz)" "$(mktemp -d)"
+      - run:
+          name: Hand the tarball to the compatibility jobs
+          command: |
+            set -euo pipefail
+            mkdir -p /tmp/workspace
+            cp test-results/pack/*.tgz /tmp/workspace/mozia-js.tgz
+            sha256sum /tmp/workspace/mozia-js.tgz | tee test-results/pack/sha256.txt
+      - persist_to_workspace:
+          root: /tmp/workspace
+          paths:
+            - mozia-js.tgz
       - store_test_results:
           path: test-results/node
       - store_artifacts:
@@ -276,37 +285,54 @@ jobs:
           path: test-results
           destination: compat-node24
 
-  # INFORMATIONAL: Node 20.19 runs the package (consumer check) but not the whole suite:
-  # `node --test` globs need Node 21+ and module mocking (the livequery suite) needs 22.3+.
-  # The shell expands the file list here, and the livequery suite is left out.
-  compat-node20:
-    executor: node20
+  # INFORMATIONAL: the package declares node >=18, but its build tooling (tsup 9) needs Node
+  # 22.18+ and the whole suite needs module mocking (22.3+). So these jobs build nothing: they
+  # take the tarball sdk-checks packed, install only the production dependencies, run the
+  # suites that need no module mocking against the tarball's own dist/ (the livequery suite is
+  # left out; the shell expands the file list because `node --test` globs need Node 21+), and
+  # install the tarball into a clean consumer (ESM import; require() where Node has
+  # require(esm); strict tsc; prod audit).
+  compat-shipped:
+    parameters:
+      node:
+        type: string
+    docker:
+      - image: cimg/node:<< parameters.node >>
+    resource_class: small
     steps:
       - checkout
-      - npm-ci
+      - attach_workspace:
+          at: /tmp/workspace
+      - run:
+          name: Production dependencies only (npm ci --omit=dev)
+          command: npm ci --omit=dev --no-audit --no-fund
       - record-environment
       - run:
-          name: Build and the offline suites that need no module mocking, on Node 20
-          command: |
-            set -uo pipefail
-            mkdir -p test-results
-            npm run build
-            files=$(ls test/*.test.js | grep -v livequery-contract)
-            node --test --test-reporter=tap $files 2>&1 | tee test-results/offline-node20.txt
-            exit ${PIPESTATUS[0]}
-      - node-suite-summary:
-          file: test-results/offline-node20.txt
-          min: 74
-      - run:
-          name: Clean consumer install on Node 20
+          name: dist/ from the packed tarball (no build on this Node)
           command: |
             set -euo pipefail
-            mkdir -p test-results/pack
-            npm pack --pack-destination test-results/pack --silent > /dev/null
-            bash scripts/consumer-check.sh "$(ls test-results/pack/*.tgz)" "$(mktemp -d)"
+            tarball=/tmp/workspace/mozia-js.tgz
+            sha256sum "$tarball" | tee -a test-results/environment.txt
+            test ! -e dist
+            mkdir -p /tmp/unpacked && tar -xzf "$tarball" -C /tmp/unpacked
+            cp -R /tmp/unpacked/package/dist dist
+            ls -l dist
+      - run:
+          name: The offline suites that need no module mocking, against the tarball's dist/
+          command: |
+            set -uo pipefail
+            files=$(ls test/*.test.js | grep -v livequery-contract)
+            node --test --test-reporter=tap $files 2>&1 | tee test-results/offline-node<< parameters.node >>.txt
+            exit ${PIPESTATUS[0]}
+      - node-suite-summary:
+          file: test-results/offline-node<< parameters.node >>.txt
+          min: 74
+      - run:
+          name: Clean consumer install of the tarball on Node << parameters.node >>
+          command: bash scripts/consumer-check.sh /tmp/workspace/mozia-js.tgz "$(mktemp -d)"
       - store_artifacts:
           path: test-results
-          destination: compat-node20
+          destination: compat-node<< parameters.node >>
 
   # INFORMATIONAL: every dependency, including build tooling (tsup/esbuild) that is never
   # shipped. The shipped dependency tree is audited by sdk-checks, which is required.
@@ -459,7 +485,18 @@ workflows:
                 - main
                 - /^(phase-0|fix|feat|chore|ci|security|brand|docs|remediation)\/.+/
       - compat-node24: *checks-branches
-      - compat-node20: *checks-branches
+      - compat-shipped:
+          <<: *checks-branches
+          name: compat-node20
+          node: 20.19.6
+          requires:
+            - sdk-checks
+      - compat-shipped:
+          <<: *checks-branches
+          name: compat-node18
+          node: 18.20.8
+          requires:
+            - sdk-checks
       - audit-dev: *checks-branches
 
   # Tiers 2/3, manual only: trigger with run_live_qualification=true (and live_realtime=true

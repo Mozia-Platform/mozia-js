@@ -203,7 +203,8 @@ deviceInfo?}`. The old shape was rejected with 422 on every call — the server 
   exports `{ Pusher }`, and `^8.4.0` installs 8.6.0, so on React Native every subscribe threw
   `TypeError: constructor is not callable`. `pusher-js` is now loaded before the REST
   subscription; if it cannot be loaded or exports no constructor, `subscribe` rejects with
-  `REALTIME_CLIENT_UNAVAILABLE` (status 0) and sends nothing.
+  `REALTIME_CLIENT_UNAVAILABLE` (status 0) and sends nothing. The README shows how a browser
+  page without a bundler provides `pusher-js`, which has no ES module build.
 - Build tooling: `tsup` 9 (esbuild 0.28.2) replaces `tsup` 8 (esbuild 0.27.x), the only release
   line with the fix for GHSA-g7r4-m6w7-qqqr (esbuild's development server on Windows; the build
   never starts it). `dist/index.js` is byte-identical; `dist/index.d.ts` now writes its type

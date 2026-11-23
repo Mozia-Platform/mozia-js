@@ -200,6 +200,21 @@ const mozia = new Mozia({
 Subscriptions use opaque private channels returned by the server; the SDK never constructs a
 channel name, and channel authorization is bound to the connection that subscribed.
 
+The WebSocket client is `pusher-js` (a dependency), loaded with `import('pusher-js')` on the
+first `subscribe`. Bundlers (Vite, webpack, Metro, …) and Node resolve it on their own; the SDK
+accepts each export shape pusher-js ships, including the React Native build's `{ Pusher }`.
+`pusher-js` has **no ES module build**, so a browser page that loads the SDK as native ES modules
+without a bundler must provide it: load its browser build with a classic script and map the
+specifier to a module that re-exports the global.
+
+```html
+<script src="/vendor/pusher-js/dist/web/pusher.js"></script>
+<script type="importmap">
+  { "imports": { "@mozia/js": "/vendor/mozia-js/dist/index.js", "pusher-js": "/pusher-js-shim.js" } }
+</script>
+<!-- /pusher-js-shim.js contains: export default globalThis.Pusher; -->
+```
+
 Limitations in Core 1.0:
 
 - Delivery is **best effort and at most once**. There is no replay: events published while the

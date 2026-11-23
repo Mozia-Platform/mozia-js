@@ -513,7 +513,9 @@ jobs:
             cd "$CORE_DIR"
             echo "BROADCAST_CONNECTION=log" >> .env && php artisan config:clear
             nohup php artisan serve --host=127.0.0.1 --port=8133 --no-reload > /tmp/serve.log 2>&1 &
+            echo $! > /tmp/serve.pid
             for i in $(seq 1 60); do curl -fs -o /dev/null "${MOZIA_LIVE_URL}/up" && break; sleep 1; done
+            curl -fs -o /dev/null "${MOZIA_LIVE_URL}/up" || { echo "Core did not come up"; exit 1; }
             cd - > /dev/null
             mkdir -p test-results
             node --test --test-concurrency=1 test/live/integration.live.test.js test/live/core-rc1.live.test.js \
@@ -531,18 +533,30 @@ jobs:
                 command: |
                   set -uo pipefail
                   cd "$CORE_DIR"
-                  pkill -f "artisan serve" || true
+                  # Stop the Tier 2 server by pid. (`pkill -f "artisan serve"` matched this step's
+                  # own shell, whose command line contains those words, and killed it: job 41.)
+                  # artisan serve stops its `php -S` child on SIGTERM; wait until the port is free.
+                  kill "$(cat /tmp/serve.pid)" 2>/dev/null || true
+                  for i in $(seq 1 20); do php -r 'exit(@fsockopen("127.0.0.1",8133)?1:0);' && break; sleep 0.5; done
+                  # Without pcntl the child outlives its parent; the bracket keeps the pattern from
+                  # matching this shell's own command line.
+                  php -r 'exit(@fsockopen("127.0.0.1",8133)?1:0);' || { pkill -f '[p]hp -S 127.0.0.1:8133' || true; sleep 1; }
+                  php -r 'exit(@fsockopen("127.0.0.1",8133)?1:0);' || { echo "port 8133 still in use"; exit 1; }
                   sed -i 's/^BROADCAST_CONNECTION=.*/BROADCAST_CONNECTION=reverb/' .env && php artisan config:clear
                   nohup php artisan reverb:start --host=127.0.0.1 --port=18092 > /tmp/reverb.log 2>&1 &
+                  echo $! > /tmp/reverb.pid
                   nohup php artisan queue:work database --queue=realtime --sleep=1 --tries=1 > /tmp/worker.log 2>&1 &
                   nohup php artisan serve --host=127.0.0.1 --port=8133 --no-reload > /tmp/serve.log 2>&1 &
+                  echo $! > /tmp/serve.pid
                   for i in $(seq 1 60); do curl -fs -o /dev/null "${MOZIA_LIVE_URL}/up" && php -r 'exit(@fsockopen("127.0.0.1",18092)?0:1);' && break; sleep 1; done
+                  curl -fs -o /dev/null "${MOZIA_LIVE_URL}/up" && php -r 'exit(@fsockopen("127.0.0.1",18092)?0:1);' \
+                    || { echo "Core or Reverb did not come up"; exit 1; }
                   cd - > /dev/null
                   # Core allows 10 app signups a minute per IP; the Tier 2 suites used part of it.
                   sleep 65
                   MOZIA_LIVE_REVERB_PORT=18092 MOZIA_LIVE_REVERB_KEY=mozqkey \
-                    MOZIA_LIVE_REVERB_STOP="pkill -f 'reverb:start --host=127.0.0.1 --port=18092'; sleep 1" \
-                    MOZIA_LIVE_REVERB_START="cd ${CORE_DIR} && (nohup php artisan reverb:start --host=127.0.0.1 --port=18092 >> /tmp/reverb.log 2>&1 &) ; sleep 3" \
+                    MOZIA_LIVE_REVERB_STOP="kill \$(cat /tmp/reverb.pid) 2>/dev/null; sleep 1" \
+                    MOZIA_LIVE_REVERB_START="cd ${CORE_DIR} && (nohup php artisan reverb:start --host=127.0.0.1 --port=18092 >> /tmp/reverb.log 2>&1 & echo \$! > /tmp/reverb.pid); sleep 3" \
                     node --test --test-concurrency=1 test/live/*.live.test.js 2>&1 | tee test-results/live-b.txt
                   exit ${PIPESTATUS[0]}
             # Two skips by design: "503 with no transport" is covered without Reverb, and the

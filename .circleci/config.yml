@@ -5,7 +5,7 @@
 #
 # Job status (configure branch protection to require ONLY the first):
 # - REQUIRED       sdk-checks (Node 22.23.4): npm ci, typecheck, the offline suite (at least
-#                  89 tests, 0 failed, 0 skipped; JUnit agrees with TAP), the tarball contents
+#                  92 tests, 0 failed, 0 skipped; JUnit agrees with TAP), the tarball contents
 #                  (LICENSE, NOTICE, README, CHANGELOG, dist), a clean consumer install of the
 #                  tarball (ESM import, require(), strict tsc against the shipped types) and
 #                  `npm audit --omit=dev`.
@@ -231,7 +231,7 @@ jobs:
           tap: test-results/offline.txt
       - node-suite-summary:
           file: test-results/offline.txt
-          min: 89
+          min: 92
       - run:
           name: Package contents (npm pack)
           command: |
@@ -282,7 +282,7 @@ jobs:
             exit ${PIPESTATUS[0]}
       - node-suite-summary:
           file: test-results/offline-node24.txt
-          min: 89
+          min: 92
       - store_artifacts:
           path: test-results
           destination: compat-node24
@@ -328,7 +328,7 @@ jobs:
             exit ${PIPESTATUS[0]}
       - node-suite-summary:
           file: test-results/offline-node<< parameters.node >>.txt
-          min: 74
+          min: 77
       - run:
           name: Clean consumer install of the tarball on Node << parameters.node >>
           command: bash scripts/consumer-check.sh /tmp/workspace/mozia-js.tgz "$(mktemp -d)"

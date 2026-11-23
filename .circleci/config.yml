@@ -468,6 +468,20 @@ jobs:
               echo "REVERB_HOST=127.0.0.1"; echo "REVERB_PORT=18092"; echo "REVERB_SCHEME=http"
               echo "REVERB_SERVER_HOST=127.0.0.1"; echo "REVERB_SERVER_PORT=18092"; echo "REVERB_SCALING_ENABLED=false"
             } >> .env
+            # Core's image runs PHP with php.ini-production plus docker/php.ini (docker/Dockerfile).
+            # cimg/php has no php.ini, so PHP's built-in defaults apply: display_errors on and no
+            # output buffering. Then a startup warning (a body over post_max_size) is written
+            # into the HTTP response before Laravel can answer, as a 200 text/html. Give every
+            # Core process the production error display and Core's own limits instead.
+            install -d "$HOME/php-core.d"
+            printf '%s\n' '; php.ini-production values, as in the mozia-core image' \
+              'display_errors=Off' 'display_startup_errors=Off' 'log_errors=On' 'output_buffering=4096' \
+              > "$HOME/php-core.d/00-production.ini"
+            cp docker/php.ini "$HOME/php-core.d/99-mozia.ini"
+            echo "export PHP_INI_SCAN_DIR=\":$HOME/php-core.d\"" >> "$BASH_ENV"
+            export PHP_INI_SCAN_DIR=":$HOME/php-core.d"
+            php -r 'printf("php ini: display_errors=%s post_max_size=%s upload_max_filesize=%s pdo_pgsql=%s\n", var_export(ini_get("display_errors"), true), ini_get("post_max_size"), ini_get("upload_max_filesize"), extension_loaded("pdo_pgsql") ? "loaded" : "MISSING");'
+            php -r 'exit(extension_loaded("pdo_pgsql") && !ini_get("display_errors") && ini_get("post_max_size") === "64M" ? 0 : 1);'
             for i in $(seq 1 60); do pg_isready -h 127.0.0.1 -p 5432 -q 2>/dev/null && break; php -r 'exit(@fsockopen("127.0.0.1",5432)?0:1);' && break; sleep 1; done
             php artisan migrate --force --no-interaction
       - npm-ci

@@ -29,7 +29,7 @@ class FakePusher {
   disconnect() { this.disconnected = true; }
 }
 
-mock.module('pusher-js', { defaultExport: FakePusher });
+let pusherModule = mock.module('pusher-js', { defaultExport: FakePusher });
 const { Mozia, MoziaError } = await import('../dist/index.js');
 
 const APP = 7;
@@ -274,4 +274,60 @@ test('a non-integer app id is refused locally, before any request or socket', as
   );
   assert.equal(calls.length, 0);
   assert.equal(FakePusher.last, undefined);
+});
+
+// How `import('pusher-js')` resolves depends on the runtime and the bundler. The SDK must
+// find the constructor in each shape that ships:
+// - default export is the constructor: Node's ESM import of the CommonJS build, browser
+//   bundlers;
+// - default export is `{ Pusher }`: the React Native build since pusher-js 8.5.0
+//   (`module.exports.Pusher = …`) through Metro's interop. `^8.4.0` installs 8.6.0, and
+//   taking `.default` there made every React Native subscribe throw
+//   "constructor is not callable";
+// - only a named `Pusher` export;
+// - default export is `{ default: Pusher }` (CommonJS `__esModule` interop).
+const SHAPES = {
+  'default export is the constructor': { defaultExport: FakePusher },
+  'default export is { Pusher } (React Native build, pusher-js 8.5+)': { defaultExport: { Pusher: FakePusher } },
+  'only a named Pusher export': { namedExports: { Pusher: FakePusher } },
+  'default export is { default: Pusher } (CommonJS __esModule interop)': { defaultExport: { __esModule: true, default: FakePusher } },
+};
+
+async function withPusherModule(shape, fn) {
+  pusherModule.restore();
+  pusherModule = mock.module('pusher-js', shape);
+  try {
+    await fn();
+  } finally {
+    pusherModule.restore();
+    pusherModule = mock.module('pusher-js', { defaultExport: FakePusher });
+  }
+}
+
+for (const [name, shape] of Object.entries(SHAPES)) {
+  test(`pusher-js module shape: ${name}`, async () => {
+    await withPusherModule(shape, async () => {
+      server();
+      FakePusher.last = undefined;
+      const unsubscribe = await client().livequery.subscribe(APP, 'notes');
+      assert.ok(FakePusher.last instanceof FakePusher, 'the socket must be created with the pusher-js constructor');
+      assert.equal(FakePusher.last.key, 'rk-test');
+      assert.ok(FakePusher.last.channels[CHANNEL]);
+      await unsubscribe();
+    });
+  });
+}
+
+test('pusher-js without a usable constructor is a typed error, before any request or socket', async () => {
+  await withPusherModule({ defaultExport: { notPusher: true }, namedExports: { version: '0' } }, async () => {
+    server();
+    FakePusher.last = undefined;
+    await assert.rejects(
+      () => client().livequery.subscribe(APP, 'notes'),
+      (e) => e instanceof MoziaError && e.status === 0 && e.code === 'REALTIME_CLIENT_UNAVAILABLE'
+        && /pusher-js/.test(e.message),
+    );
+    assert.equal(calls.length, 0, 'no REST subscription may be left behind');
+    assert.equal(FakePusher.last, undefined);
+  });
 });

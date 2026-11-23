@@ -84,6 +84,40 @@ function getReverbConfig(config: LiveQueryConfig): {
   };
 }
 
+type PusherConstructor = typeof import('pusher-js').default;
+
+/**
+ * The pusher-js constructor, whatever shape `import('pusher-js')` resolves to: the default
+ * export itself (Node's ESM import of the CommonJS build, browser bundlers), a default export
+ * of `{ Pusher }` (the React Native build since pusher-js 8.5.0, through Metro's interop), a
+ * named `Pusher` export, or a default of `{ default: Pusher }` (CommonJS `__esModule`
+ * interop). Undefined if none of them is a function.
+ */
+function pusherConstructor(mod: unknown): PusherConstructor | undefined {
+  const m = mod as { default?: unknown; Pusher?: unknown } | null | undefined;
+  const d = m?.default as { Pusher?: unknown; default?: unknown } | null | undefined;
+  const found = [d, d?.Pusher, m?.Pusher, d?.default].find((c) => typeof c === 'function');
+  return found as PusherConstructor | undefined;
+}
+
+async function loadPusher(): Promise<PusherConstructor> {
+  let mod: unknown;
+  try {
+    mod = await import('pusher-js');
+  } catch (cause) {
+    throw new MoziaError('Realtime needs pusher-js, which could not be loaded.', 0, 'REALTIME_CLIENT_UNAVAILABLE', undefined, undefined, cause);
+  }
+  const Pusher = pusherConstructor(mod);
+  if (!Pusher) {
+    throw new MoziaError(
+      'Realtime needs pusher-js, but the loaded module exports no Pusher constructor.',
+      0,
+      'REALTIME_CLIENT_UNAVAILABLE',
+    );
+  }
+  return Pusher;
+}
+
 /**
  * Subscribe to realtime record changes for a collection with optional query.
  * Uses REST subscribe API + WebSocket (Pusher/Reverb protocol).
@@ -129,6 +163,8 @@ export async function subscribe(
 ): Promise<() => Promise<void>> {
   // Validated first: a missing option must not leave a server-side subscription behind.
   const reverb = getReverbConfig(config);
+  // Loaded before the REST subscription, so a missing client leaves nothing on the server.
+  const Pusher = await loadPusher();
   const connectionId = createConnectionId();
   const res = await request<{
     data: { subscription_id: string; channel: string; collection: string };
@@ -143,8 +179,6 @@ export async function subscribe(
   });
 
   const { subscription_id: subscriptionId, channel } = res.data;
-
-  const Pusher = await import('pusher-js').then((m) => m.default);
 
   const pusher = new Pusher(reverb.key, {
     cluster: 'mt1',

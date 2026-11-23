@@ -197,6 +197,13 @@ deviceInfo?}`. The old shape was rejected with 422 on every call — the server 
   `URLSearchParams.set is not implemented`, so on React Native (verified against 0.77.3's own
   class) every query with `where`, `order`, `limit`, `skip`, `cursor` or `includeTotal` threw
   before sending anything. Node and browsers send exactly the same request as before.
+- `livequery.subscribe` finds the `pusher-js` constructor in every export shape it ships: the
+  default export itself (Node, browser bundlers), a default of `{ Pusher }`, a named `Pusher`
+  export, or a default of `{ default: Pusher }`. Since pusher-js 8.5.0 its React Native build
+  exports `{ Pusher }`, and `^8.4.0` installs 8.6.0, so on React Native every subscribe threw
+  `TypeError: constructor is not callable`. `pusher-js` is now loaded before the REST
+  subscription; if it cannot be loaded or exports no constructor, `subscribe` rejects with
+  `REALTIME_CLIENT_UNAVAILABLE` (status 0) and sends nothing.
 - Build tooling: `tsup` 9 (esbuild 0.28.2) replaces `tsup` 8 (esbuild 0.27.x), the only release
   line with the fix for GHSA-g7r4-m6w7-qqqr (esbuild's development server on Windows; the build
   never starts it). `dist/index.js` is byte-identical; `dist/index.d.ts` now writes its type

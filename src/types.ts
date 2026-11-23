@@ -1,4 +1,4 @@
-/** App identifier (numeric ID or slug). */
+/** App identifier: the app's numeric id (a numeric string is accepted too). */
 export type AppId = number | string;
 
 /** Paginated API response. */
@@ -15,32 +15,69 @@ export interface PaginatedResponse<T> {
 
 /** Query parameters for record listing. */
 export interface QueryParams {
+  /** Filter conditions. Supports $or, $and, nested fields (e.g. author.name). */
   where?: Record<string, unknown>;
   order?: string;
   limit?: number;
   skip?: number;
   cursor?: string;
-  cursor_direction?: 'next' | 'prev';
+  /** Preferred camelCase alias. */
+  cursorDirection?: "after" | "before";
+  /** Backward-compatible snake_case alias. */
+  cursor_direction?: "after" | "before";
+  /** When false, skips count query for faster responses (e.g. infinite scroll). */
+  includeTotal?: boolean;
+  /** Backward-compatible snake_case alias. */
+  include_total?: boolean;
 }
 
-/** Record from the API. */
+/** Record from the API (Core `RecordResource`). */
 export interface MoziaRecord {
   id: number;
+  /** Always present on REST responses; absent on records built from realtime events. */
+  app_id?: number;
   collection_id: number;
+  /** The record's fields, minus any `field_access.hidden_fields` hidden from the caller. */
   data: Record<string, unknown>;
+  /** Present when the request asked for relations with `?include=`. */
+  included?: Record<string, unknown>;
+  /**
+   * The record's ACL. Returned only to principals that may change it — for an app user,
+   * the record's creator — and omitted for everyone else.
+   */
+  acl?: RecordAcl | null;
+  /** For an app-user session: whether this user created the record (and so may change its ACL). */
+  is_owner?: boolean;
+  /** The creating app user's id; returned only where `acl` is. */
+  created_by?: number | null;
   created_at: string;
   updated_at: string;
 }
 
-/** File from the API. */
+/**
+ * File metadata as the API returns it.
+ *
+ * The storage path is private and never returned, so there is no `path`. Fetch the bytes
+ * with `files.download`, which sends the credentials a bare URL cannot.
+ */
 export interface File {
   id: number;
   app_id: number;
+  /** The app user who uploaded the file; null when a server-side key uploaded it. */
+  app_user_id: number | null;
   filename: string;
-  path: string;
   mime_type: string;
   size: number;
+  /** Present only when the server loaded the uploader. */
+  app_user?: { id: number; name: string };
   created_at: string;
+  updated_at: string;
+}
+
+/** Body of a successful delete. The server answers 200 with a message, not 204. */
+export interface DeleteResponse {
+  success: boolean;
+  message: string;
 }
 
 /** App user session. */
@@ -52,18 +89,38 @@ export interface AppUser {
 }
 
 /** Auth signup payload. */
+/**
+ * Optional device metadata recorded against the session. The server also records an
+ * installation keyed by `deviceName`; it is not a push registration and carries no push
+ * token. Only these three fields are accepted by the server.
+ */
+export interface DeviceInfo {
+  deviceName?: string;
+  os?: string;
+  browser?: string;
+}
+
+/**
+ * App-user signup payload.
+ *
+ * Every field but `deviceInfo` is required, and `passwordConfirmation` is not a
+ * formality: the server validates `password` with `confirmed`, so a signup without it
+ * is rejected with 422 rather than silently accepted.
+ */
 export interface SignupParams {
-  email?: string;
-  username?: string;
+  name: string;
+  email: string;
   password: string;
-  data?: Record<string, unknown>;
+  /** Must equal `password`. Sent as `password_confirmation`. */
+  passwordConfirmation: string;
+  deviceInfo?: DeviceInfo;
 }
 
 /** Auth login payload. */
 export interface LoginParams {
-  email?: string;
-  username?: string;
+  email: string;
   password: string;
+  deviceInfo?: DeviceInfo;
 }
 
 /** Push notification payload. */
@@ -84,4 +141,92 @@ export interface Installation {
   user_id?: number;
   channels?: string[];
   created_at: string;
+}
+
+/**
+ * Record access control list, enforced server-side.
+ *
+ * A record created through an app-user session with no ACL is readable and writable by
+ * its creator only. Pass an ACL on create to widen that; only the creator may change a
+ * record's ACL afterwards.
+ */
+export interface RecordAcl {
+  read?: {
+    public?: boolean;
+    /**
+     * @deprecated Ambiguous, and grants nobody. The server cannot tell whether a bare
+     * id means an app user or a dashboard member, because the two have separate and
+     * overlapping id sequences. Use `app_users`.
+     */
+    users?: number[];
+    /** App user ids. */
+    app_users?: number[];
+    roles?: string[];
+  };
+  write?: {
+    /**
+     * @deprecated Ambiguous, and grants nobody. Use `app_users`.
+     */
+    users?: number[];
+    /** App user ids. */
+    app_users?: number[];
+    roles?: string[];
+  };
+  field_access?: {
+    hidden_fields?: RecordFieldAccess;
+    readonly_fields?: RecordFieldAccess;
+  };
+}
+
+/**
+ * Field rules keyed by principal.
+ *
+ * There is no `dashboard_users` here on purpose: an app-user session has no way to
+ * learn a dashboard member's id, and naming one is not something a client should do.
+ */
+export interface RecordFieldAccess {
+  /**
+   * @deprecated Ambiguous: a bare id cannot say whether it means an app user or a
+   * dashboard member, because the two have separate, overlapping id sequences.
+   *
+   * Unlike the `users` key on `read`/`write` — a grant, which therefore names nobody —
+   * this is a restriction, and an ambiguous restriction applies to **both** id spaces:
+   * dropping it would expose a field that was being redacted. So the effect is
+   * over-redaction, never over-exposure. Use `app_users` to restrict exactly one
+   * principal.
+   */
+  users?: Record<string, string[]>;
+  /** Keyed by app user id. */
+  app_users?: Record<string, string[]>;
+  roles?: Record<string, string[]>;
+}
+
+/** Options accepted by record writes. */
+export interface RecordWriteOptions {
+  acl?: RecordAcl;
+}
+
+/**
+ * File access control list, enforced server-side (Core `UploadFileRequest`). Narrower than
+ * a record ACL: no roles and no field access.
+ */
+export interface FileAcl {
+  read?: {
+    public?: boolean;
+    /** App user ids. */
+    app_users?: number[];
+    /** @deprecated Legacy alias: for files, Core reads these as app user ids too. Use `app_users`. */
+    users?: number[];
+  };
+  write?: {
+    /** App user ids. */
+    app_users?: number[];
+    /** @deprecated Legacy alias: for files, Core reads these as app user ids too. Use `app_users`. */
+    users?: number[];
+  };
+}
+
+/** Options accepted by `files.upload`. */
+export interface FileUploadOptions {
+  acl?: FileAcl;
 }

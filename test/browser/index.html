@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>@mozia/js browser smoke</title>
+<!-- The package's built dist/index.js, resolved by name the way a consumer's import is,
+     with no bundler. -->
+<script type="importmap">{ "imports": { "@mozia/js": "/sdk/index.js" } }</script>
+<script type="module" src="/smoke.js"></script>
+</head>
+<body>running</body>
+</html>

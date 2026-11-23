@@ -1,26 +1,34 @@
 {
   "name": "@mozia/js",
-  "version": "0.1.0",
-  "description": "Mozia JavaScript/TypeScript SDK for MBaaS",
+  "version": "0.3.0",
+  "description": "Mozia JavaScript/TypeScript SDK for Mozia Core 1.0 (MBaaS)",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
+      "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
-      "types": "./dist/index.d.ts"
-    }
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE"
   ],
   "scripts": {
     "build": "tsup src/index.ts --format esm --dts --clean",
+    "prepack": "npm run build && node scripts/check-pack-modes.mjs",
     "dev": "tsup src/index.ts --format esm --dts --watch",
-    "typecheck": "tsc --noEmit",
-    "lint": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "lint": "tsc --noEmit",
+    "test": "npm run build && node --test --experimental-test-module-mocks \"test/*.test.js\"",
+    "test:live": "npm run build && node --test \"test/live/*.live.test.js\""
   },
   "keywords": [
     "mozia",
@@ -28,9 +36,25 @@
     "backend-as-a-service",
     "sdk"
   ],
-  "license": "MIT",
+  "license": "Apache-2.0",
+  "author": "Mokhlas Hussein <contact@imokhles.com>",
+  "homepage": "https://github.com/Mozia-Platform/mozia-js#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Mozia-Platform/mozia-js.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Mozia-Platform/mozia-js/issues"
+  },
+  "dependencies": {
+    "pusher-js": "^8.4.0"
+  },
   "devDependencies": {
-    "tsup": "^8.3.5",
+    "tsup": "^9.0.0",
     "typescript": "^5.7.2"
+  },
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
   }
 }

@@ -1,0 +1,70 @@
+name: package
+
+on:
+  push:
+    branches:
+      - develop
+      - staging
+      - main
+      - 'phase-0/**'
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  contents:
+    name: Package contents
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install from the lockfile
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      # What actually reaches a consumer is the tarball, not the repository. A build
+      # that succeeds while dist/ is missing from the package would publish an empty
+      # module, and nothing else in CI would notice.
+      - name: Pack and inspect the tarball
+        run: |
+          npm pack --silent
+          tarball=$(ls mozia-js-*.tgz)
+          echo "Packed: $tarball"
+          tar -tzf "$tarball" | sort
+
+          for required in package/dist/index.js package/dist/index.d.ts package/package.json; do
+            if ! tar -tzf "$tarball" | grep -qx "$required"; then
+              echo "::error::$required is missing from the published tarball"
+              exit 1
+            fi
+          done
+
+      - name: Entry points resolve to files that exist
+        run: |
+          node -e '
+            const fs = require("fs");
+            const pkg = require("./package.json");
+            for (const field of ["main", "module", "types", "exports"]) {
+              const value = pkg[field];
+              if (!value) continue;
+              const paths = typeof value === "string"
+                ? [value]
+                : Object.values(value).flatMap((e) => typeof e === "string" ? [e] : Object.values(e));
+              for (const p of paths) {
+                if (typeof p !== "string" || !p.startsWith(".")) continue;
+                if (!fs.existsSync(p)) {
+                  console.error(`::error::package.json ${field} points at ${p}, which the build did not produce`);
+                  process.exit(1);
+                }
+                console.log(`${field} -> ${p} ok`);
+              }
+            }
+          '

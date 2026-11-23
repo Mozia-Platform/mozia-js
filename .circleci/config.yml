@@ -1,0 +1,724 @@
+# @mozia/js on CircleCI.
+#
+# Runs the package's own scripts and changes nothing about how the SDK is built, versioned or
+# published. Nothing here publishes, tags or deploys.
+#
+# Job status (configure branch protection to require ONLY the first):
+# - REQUIRED       sdk-checks (Node 22.23.4): npm ci, typecheck, the offline suite (at least
+#                  97 tests, 0 failed, 0 skipped; JUnit agrees with TAP), the tarball contents
+#                  (LICENSE, NOTICE, README, CHANGELOG, dist), a clean consumer install of the
+#                  tarball (ESM import, require(), strict tsc against the shipped types) and
+#                  `npm audit --omit=dev`.
+# - INFORMATIONAL  compat-node24 (the whole offline suite on Node 24), compat-node20 and
+#                  compat-node18 (the tarball sdk-checks packed, on the oldest Nodes the
+#                  package supports: the suites that need no module mocking run against its
+#                  dist/, plus the consumer check), browser-smoke (that dist/ as a native ES
+#                  module in headless Chromium, against an in-job stand-in for the Core API:
+#                  no Core, no realtime) and audit-dev (all dependencies, including build
+#                  tooling that is never shipped). Read them; do not gate merges on them.
+# - MANUAL         live-qualification (Tier 2: PostgreSQL 16, no realtime transport; Tier 3:
+#                  plus Reverb and a realtime worker; opt-in: the rate-limit suite, and the
+#                  SDK in headless Chromium against the same Core) against Mozia Core 1.0.0.
+#
+# Cost controls (CircleCI Free plan, Docker small = 5 credits/min):
+# - `checks` is the only automatic workflow, on the branches listed in its filter.
+# - Tiers 2 and 3 never run on a push: they need run_live_qualification=true on a manually
+#   triggered pipeline AND an approval.
+# - No orbs, no schedules, no parallelism, no Docker layer caching.
+#
+# Secrets: the `checks` jobs need none. Tiers 2/3 read MOZIA_CORE_DEPLOY_KEY_B64 from the
+# restricted context `mozia-core-read`: a read-only deploy key valid only for
+# Mozia-Platform/mozia-core. It is decoded to a 0600 file only for the clone, never printed,
+# and deleted right after. Without it the job stops with a message.
+
+version: 2.1
+
+parameters:
+  run_live_qualification:
+    type: boolean
+    default: false
+    description: Run the live suites against a disposable Mozia Core 1.0.0 (manual pipeline + approval).
+  live_realtime:
+    type: boolean
+    default: false
+    description: Also start Reverb and a realtime queue worker and run the realtime suite (Tier 3).
+  live_rate_limit:
+    type: boolean
+    default: false
+    description: Also run the opt-in rate-limit suite last (it spends the job's failed-login budget).
+  live_browser:
+    type: boolean
+    default: false
+    description: With live_realtime, also run the SDK in headless Chromium against the live Core and Reverb.
+  core_sha:
+    type: string
+    # Mozia-Platform/mozia-core main at the Core 1.0.0 release (3fd73f4). The RC1 commit this
+    # used to name (5faf65f) does not exist in the sanitized mozia-core repository.
+    default: 3fd73f4da3985c2c58a77a368c12f2d37638c1ef
+    description: Exact mozia-core commit to qualify against.
+
+# Pinned exactly. Verified on Docker Hub on 2026-11-22. Node 22.23.4 is the version
+# mozia-core's CircleCI installs.
+# Node 18.20.8 is the last 18.x release (engines: node >=18).
+executors:
+  node:
+    docker:
+      - image: cimg/node:22.23.4
+    resource_class: small
+  node24:
+    docker:
+      - image: cimg/node:24.12.0
+    resource_class: small
+  core:
+    docker:
+      - image: cimg/php:8.4.27
+      - image: cimg/postgres:16.15
+        environment:
+          POSTGRES_USER: mozq
+          POSTGRES_PASSWORD: ci-disposable
+          POSTGRES_DB: mozq_sdk
+    resource_class: medium
+
+commands:
+  npm-ci:
+    steps:
+      - restore_cache:
+          keys:
+            - npm-v1-{{ .Environment.CIRCLE_JOB }}-{{ checksum "package-lock.json" }}
+      - run:
+          name: npm ci (from package-lock.json)
+          command: npm ci --no-audit --no-fund
+      - save_cache:
+          key: npm-v1-{{ .Environment.CIRCLE_JOB }}-{{ checksum "package-lock.json" }}
+          paths:
+            - ~/.npm
+
+  record-environment:
+    steps:
+      - run:
+          name: Record the environment
+          command: |
+            set -euo pipefail
+            mkdir -p test-results
+            {
+              echo "repository: ${CIRCLE_PROJECT_USERNAME:-}/${CIRCLE_PROJECT_REPONAME:-}"
+              echo "commit:     ${CIRCLE_SHA1:-}"
+              echo "branch:     ${CIRCLE_BRANCH:-}"
+              echo "job:        ${CIRCLE_JOB:-} #${CIRCLE_BUILD_NUM:-}"
+              echo "os:         $(uname -srm)"
+              echo "node:       $(node --version)"
+              echo "npm:        $(npm --version)"
+              echo "package:    $(node -p 'const p=require("./package.json"); p.name+"@"+p.version')"
+              if command -v php >/dev/null; then echo "php:        $(php -r 'echo PHP_VERSION;')"; fi
+            } | tee test-results/environment.txt
+
+  # A process started with `nohup … &` in a step does not outlive that step (job 49: Core
+  # refused connections in the step after Tier 3), so the opt-in checks that follow the tiers
+  # start Core again in a background step, which lives until the job ends.
+  core-up:
+    description: Start the disposable Core (artisan serve; with realtime, also Reverb and the realtime worker) for the rest of the job.
+    parameters:
+      realtime:
+        type: boolean
+        default: false
+    steps:
+      - run:
+          name: Start Core in the background (with Reverb and the realtime worker = << parameters.realtime >>)
+          background: true
+          command: |
+            set -uo pipefail
+            cd "$CORE_DIR"
+            # Already started by an earlier opt-in check in this job: nothing to do.
+            if curl -fs -o /dev/null "${MOZIA_LIVE_URL}/up"; then echo "Core already up"; exit 0; fi
+            if [ "<< parameters.realtime >>" = true ]; then
+              php artisan reverb:start --host=127.0.0.1 --port=18092 >> /tmp/reverb.log 2>&1 &
+              echo $! > /tmp/reverb.pid
+              php artisan queue:work database --queue=realtime --sleep=1 --tries=1 >> /tmp/worker.log 2>&1 &
+            fi
+            php artisan serve --host=127.0.0.1 --port=8133 --no-reload >> /tmp/serve.log 2>&1 &
+            echo $! > /tmp/serve.pid
+            wait
+      - run:
+          name: Wait for Core
+          command: |
+            set -euo pipefail
+            up() {
+              curl -fs -o /dev/null "${MOZIA_LIVE_URL}/up" || return 1
+              [ "<< parameters.realtime >>" != true ] || php -r 'exit(@fsockopen("127.0.0.1",18092)?0:1);'
+            }
+            for i in $(seq 1 60); do up && break; sleep 1; done
+            up || { echo "Core did not come up"; tail -n 20 /tmp/serve.log /tmp/reverb.log 2>/dev/null; exit 1; }
+            echo "Core up at ${MOZIA_LIVE_URL}"
+
+  node-suite-summary:
+    description: Fail unless the TAP summary shows at least << parameters.min >> tests, no failures and exactly << parameters.skipped >> skipped.
+    parameters:
+      file:
+        type: string
+      min:
+        type: integer
+      skipped:
+        type: integer
+        default: 0
+    steps:
+      - run:
+          name: Suite summary (at least << parameters.min >> tests, << parameters.skipped >> skipped)
+          when: always
+          command: |
+            set -euo pipefail
+            f=<< parameters.file >>
+            test -s "$f" || { echo "no test output at $f"; exit 1; }
+            n() { awk -v k="# $1" 'index($0, k" ")==1 {print $3}' "$f" | tail -1; }
+            tests=$(n tests); pass=$(n pass); fail=$(n fail); skipped=$(n skipped); todo=$(n todo); cancelled=$(n cancelled)
+            echo "tests=${tests:-?} pass=${pass:-?} fail=${fail:-?} skipped=${skipped:-?} todo=${todo:-?} cancelled=${cancelled:-?}" | tee "${f%.txt}-summary.txt"
+            [ -n "$tests" ] || { echo "no TAP summary found: did the suite run?"; exit 1; }
+            [ "$tests" -ge << parameters.min >> ] || { echo "expected at least << parameters.min >> tests, got $tests"; exit 1; }
+            [ "${fail:-1}" -eq 0 ] && [ "${cancelled:-1}" -eq 0 ] || { echo "failures or cancellations"; exit 1; }
+            [ "${skipped:-1}" -eq << parameters.skipped >> ] && [ "${todo:-1}" -eq 0 ] || { echo "expected << parameters.skipped >> skipped and 0 todo"; exit 1; }
+
+  # node:test's JUnit reporter writes top-level tests as <testcase> directly under
+  # <testsuites>; CircleCI accepts only <testsuite> there ("invalid testsuites element:
+  # testcase") and stores no results. Wrap each run of top-level testcases in a <testsuite>,
+  # moving the original elements unchanged, and fail unless the result agrees with TAP.
+  junit-for-circleci:
+    parameters:
+      junit:
+        type: string
+      tap:
+        type: string
+    steps:
+      - run:
+          name: JUnit for CircleCI (top-level testcases wrapped, counts checked against TAP)
+          when: always
+          command: |
+            set -euo pipefail
+            python3 - "<< parameters.junit >>" "<< parameters.tap >>" \<<'PY'
+            import os, re, shutil, sys
+            import xml.etree.ElementTree as ET
+            junit, tap = sys.argv[1], sys.argv[2]
+            def fail(msg):
+                print(f"junit: {msg}"); sys.exit(1)
+            if not os.path.isfile(junit) or os.path.getsize(junit) == 0:
+                fail(f"no JUnit report at {junit}")
+            raw = os.path.join("test-results", "junit-raw", os.path.basename(junit))
+            os.makedirs(os.path.dirname(raw), exist_ok=True)
+            shutil.move(junit, raw)
+            def load(path):
+                try:
+                    return ET.parse(path, ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))).getroot()
+                except ET.ParseError as e:
+                    fail(f"{path} is not well-formed XML: {e}")
+            src = load(raw)
+            if src.tag != "testsuites":
+                fail(f"unexpected root <{src.tag}>")
+            out = ET.Element("testsuites", src.attrib)
+            suite, wrapped, suites = None, 0, 0
+            for child in list(src):
+                if child.tag == "testcase":
+                    if suite is None:
+                        suites += 1
+                        suite = ET.SubElement(out, "testsuite", {"name": "node:test" if suites == 1 else f"node:test #{suites}"})
+                    suite.append(child)
+                    wrapped += 1
+                else:
+                    suite = None
+                    out.append(child)
+            for s in out.iter("testsuite"):
+                if s.get("tests") is None:
+                    cases = s.findall("testcase")
+                    s.set("tests", str(len(cases)))
+                    s.set("failures", str(sum(1 for c in cases if c.find("failure") is not None)))
+                    s.set("errors", "0")
+                    s.set("skipped", str(sum(1 for c in cases if c.find("skipped") is not None)))
+                    s.set("time", f"{sum(float(c.get('time', 0)) for c in cases):.6f}")
+            ET.ElementTree(out).write(junit, encoding="utf-8", xml_declaration=True)
+            before, after = list(load(raw).iter("testcase")), list(load(junit).iter("testcase"))
+            if [ET.tostring(c) for c in before] != [ET.tostring(c) for c in after]:
+                fail("testcases differ between the raw and the wrapped report")
+            if any(c.tag == "testcase" for c in load(junit)):
+                fail("a testcase is still directly under <testsuites>")
+            counts = {}
+            for line in open(tap, encoding="utf-8", errors="replace"):
+                m = re.match(r"# (tests|fail|cancelled|skipped|todo) (\d+)\s*$", line)
+                if m:
+                    counts[m.group(1)] = int(m.group(2))
+            if "tests" not in counts:
+                fail(f"no TAP summary in {tap}")
+            failed = sum(1 for c in after if c.find("failure") is not None)
+            skipped = sum(1 for c in after if c.find("skipped") is not None)
+            want = (counts["tests"], counts.get("fail", 0) + counts.get("cancelled", 0), counts.get("skipped", 0) + counts.get("todo", 0))
+            print(f"junit: {len(after)} testcases, {failed} failed, {skipped} skipped; TAP: {want[0]} tests, {want[1]} failed or cancelled, {want[2]} skipped or todo; {wrapped} top-level testcases wrapped in {suites} testsuite(s)")
+            if (len(after), failed, skipped) != want:
+                fail("the JUnit report does not match the TAP summary")
+            PY
+
+jobs:
+  # Tier 1: install, typecheck, build, the whole offline suite, the packed tarball, and a
+  # clean consumer install. Live tests (test/live) are not part of `npm test`.
+  sdk-checks:
+    executor: node
+    steps:
+      - checkout
+      - npm-ci
+      - record-environment
+      - run:
+          name: TypeScript (npm run typecheck)
+          command: npm run typecheck
+      - run:
+          name: Build and offline suite (npm test)
+          command: |
+            set -uo pipefail
+            mkdir -p test-results/node
+            NODE_OPTIONS="--test-reporter=tap --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results/node/junit.xml" \
+              npm test 2>&1 | tee test-results/offline.txt
+            exit ${PIPESTATUS[0]}
+      - junit-for-circleci:
+          junit: test-results/node/junit.xml
+          tap: test-results/offline.txt
+      - node-suite-summary:
+          file: test-results/offline.txt
+          min: 97
+      - run:
+          name: Package contents (npm pack)
+          command: |
+            set -euo pipefail
+            mkdir -p test-results/pack
+            npm pack --pack-destination test-results/pack --silent > /dev/null
+            tarball=$(ls test-results/pack/*.tgz)
+            tar -tzf "$tarball" | LC_ALL=C sort | tee test-results/pack/contents.txt
+            printf '%s\n' package/CHANGELOG.md package/LICENSE package/NOTICE package/README.md \
+              package/dist/index.d.ts package/dist/index.js package/package.json \
+              | LC_ALL=C sort > test-results/pack/expected.txt
+            diff -u test-results/pack/expected.txt test-results/pack/contents.txt \
+              || { echo "the tarball must contain exactly the files above"; exit 1; }
+            tar -xzOf "$tarball" package/package.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const p=JSON.parse(s);for(const k of ["license","author","repository","engines"]) if(!p[k]) throw new Error("package.json lacks "+k); if(p.license!=="Apache-2.0") throw new Error("license "+p.license); console.log("packed",p.name+"@"+p.version,"license",p.license)})'
+      - run:
+          name: Clean consumer install (ESM import, require(), strict tsc, prod audit)
+          command: bash scripts/consumer-check.sh "$(ls test-results/pack/*.tgz)" "$(mktemp -d)"
+      - run:
+          name: Hand the tarball to the compatibility jobs
+          command: |
+            set -euo pipefail
+            mkdir -p /tmp/workspace
+            cp test-results/pack/*.tgz /tmp/workspace/mozia-js.tgz
+            sha256sum /tmp/workspace/mozia-js.tgz | tee test-results/pack/sha256.txt
+      - persist_to_workspace:
+          root: /tmp/workspace
+          paths:
+            - mozia-js.tgz
+      - store_test_results:
+          path: test-results/node
+      - store_artifacts:
+          path: test-results
+          destination: sdk-checks
+
+  # INFORMATIONAL: the whole offline suite on the newest Node the SDK is developed with.
+  compat-node24:
+    executor: node24
+    steps:
+      - checkout
+      - npm-ci
+      - record-environment
+      - run:
+          name: Build and offline suite on Node 24 (npm test)
+          command: |
+            set -uo pipefail
+            mkdir -p test-results
+            NODE_OPTIONS="--test-reporter=tap" npm test 2>&1 | tee test-results/offline-node24.txt
+            exit ${PIPESTATUS[0]}
+      - node-suite-summary:
+          file: test-results/offline-node24.txt
+          min: 97
+      - store_artifacts:
+          path: test-results
+          destination: compat-node24
+
+  # INFORMATIONAL: the package declares node >=18, but its build tooling (tsup 9) needs Node
+  # 22.18+ and the whole suite needs module mocking (22.3+). So these jobs build nothing: they
+  # take the tarball sdk-checks packed, install only the production dependencies, run the
+  # suites that need no module mocking against the tarball's own dist/ (the livequery suite is
+  # left out; the shell expands the file list because `node --test` globs need Node 21+), and
+  # install the tarball into a clean consumer (ESM import; require() where Node has
+  # require(esm); strict tsc; prod audit).
+  compat-shipped:
+    parameters:
+      node:
+        type: string
+    docker:
+      - image: cimg/node:<< parameters.node >>
+    resource_class: small
+    steps:
+      - checkout
+      - attach_workspace:
+          at: /tmp/workspace
+      - run:
+          name: Production dependencies only (npm ci --omit=dev)
+          command: npm ci --omit=dev --no-audit --no-fund
+      - record-environment
+      - run:
+          name: dist/ from the packed tarball (no build on this Node)
+          command: |
+            set -euo pipefail
+            tarball=/tmp/workspace/mozia-js.tgz
+            sha256sum "$tarball" | tee -a test-results/environment.txt
+            test ! -e dist
+            mkdir -p /tmp/unpacked && tar -xzf "$tarball" -C /tmp/unpacked
+            cp -R /tmp/unpacked/package/dist dist
+            ls -l dist
+      - run:
+          name: The offline suites that need no module mocking, against the tarball's dist/
+          command: |
+            set -uo pipefail
+            files=$(ls test/*.test.js | grep -v livequery-contract)
+            node --test --test-reporter=tap $files 2>&1 | tee test-results/offline-node<< parameters.node >>.txt
+            exit ${PIPESTATUS[0]}
+      - node-suite-summary:
+          file: test-results/offline-node<< parameters.node >>.txt
+          min: 77
+      - run:
+          name: Clean consumer install of the tarball on Node << parameters.node >>
+          command: bash scripts/consumer-check.sh /tmp/workspace/mozia-js.tgz "$(mktemp -d)"
+      - store_artifacts:
+          path: test-results
+          destination: compat-node<< parameters.node >>
+
+  # INFORMATIONAL: the tarball's dist/index.js in a real browser engine. test/browser/run.mjs
+  # serves it as a native ES module (import map, no bundler) to headless Chromium and answers
+  # its requests from an in-process stand-in for the Core API on another origin, with Core's
+  # CORS policy: fetch/FormData/Blob/AbortController behaviour, request headers and bodies,
+  # multipart upload with an ACL, Blob download, error mapping, timeout, network failure,
+  # local refusals that send nothing (26 checks). It does not exercise Core (that is the live
+  # tier, which needs the mozia-core-read context) or realtime over a WebSocket.
+  # Chrome for Testing headless shell, pinned by version and sha256; the -browsers image
+  # carries its system libraries. No npm install: the harness uses Node built-ins only.
+  browser-smoke:
+    docker:
+      - image: cimg/node:24.12.0-browsers
+    resource_class: small
+    environment: &chrome-pin
+      CHROME_VERSION: 158.0.8127.36
+      CHROME_SHA256: 2d3a23017323c54fd457a678e4351f895c4076d8050e39d5aa6247f93448b73a
+    steps:
+      - checkout
+      - attach_workspace:
+          at: /tmp/workspace
+      - record-environment
+      - run:
+          name: dist/ from the packed tarball
+          command: |
+            set -euo pipefail
+            sha256sum /tmp/workspace/mozia-js.tgz | tee -a test-results/environment.txt
+            test ! -e dist
+            mkdir -p /tmp/unpacked && tar -xzf /tmp/workspace/mozia-js.tgz -C /tmp/unpacked
+            cp -R /tmp/unpacked/package/dist dist
+      - run:
+          name: Chrome for Testing headless shell (pinned, checksum-verified)
+          command: |
+            set -euo pipefail
+            curl -fsSLo /tmp/chs.zip "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-headless-shell-linux64.zip"
+            echo "${CHROME_SHA256}  /tmp/chs.zip" | sha256sum -c -
+            python3 -c 'import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' /tmp/chs.zip "$HOME/chs"
+            bin="$HOME/chs/chrome-headless-shell-linux64/chrome-headless-shell"
+            chmod +x "$bin"
+            missing=$(ldd "$bin" | awk '/not found/ {print $1}')
+            [ -z "$missing" ] || { echo "missing system libraries: $missing"; exit 1; }
+            "$bin" --version | tee -a test-results/environment.txt
+      - run:
+          name: Browser smoke (test/browser/run.mjs)
+          command: |
+            set -uo pipefail
+            node test/browser/run.mjs "$HOME/chs/chrome-headless-shell-linux64/chrome-headless-shell" 2>&1 | tee test-results/browser.txt
+            exit ${PIPESTATUS[0]}
+      - node-suite-summary:
+          file: test-results/browser.txt
+          min: 26
+      - store_artifacts:
+          path: test-results
+          destination: browser-smoke
+
+  # INFORMATIONAL: every dependency, including build tooling (tsup/esbuild) that is never
+  # shipped. The shipped dependency tree is audited by sdk-checks, which is required.
+  audit-dev:
+    executor: node
+    steps:
+      - checkout
+      - npm-ci
+      - run:
+          name: npm audit (all dependencies)
+          command: npm audit --audit-level=low
+
+  # MANUAL. Tiers 2 and 3: the opt-in live suites (test/live) against a disposable Mozia
+  # Core 1.0.0 on PostgreSQL 16, started inside this job. Synthetic users only; nothing leaves
+  # the job.
+  live-qualification:
+    executor: core
+    parameters:
+      realtime:
+        type: boolean
+        default: false
+      rate_limit:
+        type: boolean
+        default: false
+      browser:
+        type: boolean
+        default: false
+    environment:
+      <<: *chrome-pin
+      CORE_DIR: /home/circleci/mozia-core
+      MOZIA_LIVE_URL: http://127.0.0.1:8133
+    steps:
+      - checkout
+      - run:
+          name: Read-only access to mozia-core (deploy key from the mozia-core-read context)
+          command: |
+            # BRIEF-03 §3 canonical checkout. Never `set -x` here; the key is never printed and
+            # is deleted as soon as the clone is done (and on any failure, by the trap).
+            set -euo pipefail
+            if [ -z "${MOZIA_CORE_DEPLOY_KEY_B64:-}" ]; then
+              echo "MOZIA_CORE_DEPLOY_KEY_B64 is not available. Attach the restricted context 'mozia-core-read'"
+              echo "(a read-only deploy key for Mozia-Platform/mozia-core). Nothing was run."
+              exit 1
+            fi
+            CORE_SHA=<< pipeline.parameters.core_sha >>
+            trap 'rm -f ~/.ssh/mozia_core_ro' EXIT
+            install -d -m 700 ~/.ssh
+            printf '%s' "$MOZIA_CORE_DEPLOY_KEY_B64" | base64 -d > ~/.ssh/mozia_core_ro
+            chmod 600 ~/.ssh/mozia_core_ro
+            # GitHub's published ed25519 host key (docs.github.com "GitHub's SSH key fingerprints")
+            echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' >> ~/.ssh/known_hosts
+            GIT_SSH_COMMAND='ssh -i ~/.ssh/mozia_core_ro -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes' \
+              git clone --quiet --no-tags git@github.com:Mozia-Platform/mozia-core.git "$CORE_DIR"
+            git -C "$CORE_DIR" checkout --quiet "$CORE_SHA"
+            rm -f ~/.ssh/mozia_core_ro
+            test ! -e ~/.ssh/mozia_core_ro
+            test "$(git -C "$CORE_DIR" rev-parse HEAD)" = "$CORE_SHA"
+            echo "mozia-core at $(git -C "$CORE_DIR" rev-parse HEAD) ($(git -C "$CORE_DIR" log -1 --format=%s))"
+      - run:
+          name: Image setup:Node.js 22.23.4 (pinned, checksum-verified; as mozia-core's CircleCI)
+          command: |
+            set -euo pipefail
+            NODE=node-v22.23.4-linux-x64
+            curl -fsSLo /tmp/node.tar.gz "https://nodejs.org/dist/v22.23.4/${NODE}.tar.gz"
+            echo "b8492284c76a54baf58d61668dd0e41ee0fc98adabf9503d30f05d08f55b4406  /tmp/node.tar.gz" | sha256sum -c -
+            sudo tar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1
+            node --version
+      - run:
+          name: Core 1.0.0 dependencies (composer install from composer.lock)
+          command: cd "$CORE_DIR" && composer install --no-interaction --prefer-dist --no-progress
+      - run:
+          name: Core 1.0.0 environment (throwaway values for this job only)
+          command: |
+            set -euo pipefail
+            cd "$CORE_DIR"
+            cp .env.example .env
+            php artisan key:generate --no-interaction
+            {
+              echo "APP_ENV=local"; echo "APP_DEBUG=false"; echo "APP_URL=${MOZIA_LIVE_URL}"
+              echo "DB_CONNECTION=pgsql"; echo "DB_HOST=127.0.0.1"; echo "DB_PORT=5432"
+              echo "DB_DATABASE=mozq_sdk"; echo "DB_USERNAME=mozq"; echo "DB_PASSWORD=ci-disposable"
+              echo "CACHE_STORE=file"; echo "SESSION_DRIVER=file"; echo "QUEUE_CONNECTION=database"
+              echo "MOZIA_REGISTRATION_ENABLED=true"; echo "MOZIA_REGISTRATION_PER_MINUTE=100"
+              echo "REVERB_APP_ID=mozq"; echo "REVERB_APP_KEY=mozqkey"; echo "REVERB_APP_SECRET=$(php -r 'echo bin2hex(random_bytes(24));')"
+              echo "REVERB_HOST=127.0.0.1"; echo "REVERB_PORT=18092"; echo "REVERB_SCHEME=http"
+              echo "REVERB_SERVER_HOST=127.0.0.1"; echo "REVERB_SERVER_PORT=18092"; echo "REVERB_SCALING_ENABLED=false"
+            } >> .env
+            # Core's image runs PHP with php.ini-production plus docker/php.ini (docker/Dockerfile).
+            # cimg/php has no php.ini, so PHP's built-in defaults apply: display_errors on and no
+            # output buffering. Then a startup warning (a body over post_max_size) is written
+            # into the HTTP response before Laravel can answer, as a 200 text/html. Give every
+            # Core process the production error display and Core's own limits instead.
+            install -d "$HOME/php-core.d"
+            printf '%s\n' '; php.ini-production values, as in the mozia-core image' \
+              'display_errors=Off' 'display_startup_errors=Off' 'log_errors=On' 'output_buffering=4096' \
+              > "$HOME/php-core.d/00-production.ini"
+            cp docker/php.ini "$HOME/php-core.d/99-mozia.ini"
+            echo "export PHP_INI_SCAN_DIR=\":$HOME/php-core.d\"" >> "$BASH_ENV"
+            export PHP_INI_SCAN_DIR=":$HOME/php-core.d"
+            php -r 'printf("php ini: display_errors=%s post_max_size=%s upload_max_filesize=%s pdo_pgsql=%s\n", var_export(ini_get("display_errors"), true), ini_get("post_max_size"), ini_get("upload_max_filesize"), extension_loaded("pdo_pgsql") ? "loaded" : "MISSING");'
+            php -r 'exit(extension_loaded("pdo_pgsql") && !ini_get("display_errors") && ini_get("post_max_size") === "64M" ? 0 : 1);'
+            for i in $(seq 1 60); do pg_isready -h 127.0.0.1 -p 5432 -q 2>/dev/null && break; php -r 'exit(@fsockopen("127.0.0.1",5432)?0:1);' && break; sleep 1; done
+            php artisan migrate --force --no-interaction
+      - npm-ci
+      - record-environment
+      - run:
+          name: Build the SDK
+          command: npm run build
+      - run:
+          name: Live suites without a realtime transport (Tier 2)
+          no_output_timeout: 15m
+          command: |
+            set -uo pipefail
+            cd "$CORE_DIR"
+            echo "BROADCAST_CONNECTION=log" >> .env && php artisan config:clear
+            nohup php artisan serve --host=127.0.0.1 --port=8133 --no-reload > /tmp/serve.log 2>&1 &
+            echo $! > /tmp/serve.pid
+            for i in $(seq 1 60); do curl -fs -o /dev/null "${MOZIA_LIVE_URL}/up" && break; sleep 1; done
+            curl -fs -o /dev/null "${MOZIA_LIVE_URL}/up" || { echo "Core did not come up"; exit 1; }
+            cd - > /dev/null
+            mkdir -p test-results
+            node --test --test-concurrency=1 test/live/integration.live.test.js test/live/core-rc1.live.test.js \
+              test/live/acl.live.test.js test/live/contract.live.test.js 2>&1 | tee test-results/live-a.txt
+            exit ${PIPESTATUS[0]}
+      - node-suite-summary:
+          file: test-results/live-a.txt
+          min: 48
+      - when:
+          condition: << parameters.realtime >>
+          steps:
+            - run:
+                name: Live suites with Reverb and a realtime worker (Tier 3)
+                no_output_timeout: 15m
+                command: |
+                  set -uo pipefail
+                  cd "$CORE_DIR"
+                  # Stop the Tier 2 server by pid. (`pkill -f "artisan serve"` matched this step's
+                  # own shell, whose command line contains those words, and killed it: job 41.)
+                  # artisan serve stops its `php -S` child on SIGTERM; wait until the port is free.
+                  kill "$(cat /tmp/serve.pid)" 2>/dev/null || true
+                  for i in $(seq 1 20); do php -r 'exit(@fsockopen("127.0.0.1",8133)?1:0);' && break; sleep 0.5; done
+                  # Without pcntl the child outlives its parent; the bracket keeps the pattern from
+                  # matching this shell's own command line.
+                  php -r 'exit(@fsockopen("127.0.0.1",8133)?1:0);' || { pkill -f '[p]hp -S 127.0.0.1:8133' || true; sleep 1; }
+                  php -r 'exit(@fsockopen("127.0.0.1",8133)?1:0);' || { echo "port 8133 still in use"; exit 1; }
+                  sed -i 's/^BROADCAST_CONNECTION=.*/BROADCAST_CONNECTION=reverb/' .env && php artisan config:clear
+                  nohup php artisan reverb:start --host=127.0.0.1 --port=18092 > /tmp/reverb.log 2>&1 &
+                  echo $! > /tmp/reverb.pid
+                  nohup php artisan queue:work database --queue=realtime --sleep=1 --tries=1 > /tmp/worker.log 2>&1 &
+                  nohup php artisan serve --host=127.0.0.1 --port=8133 --no-reload > /tmp/serve.log 2>&1 &
+                  echo $! > /tmp/serve.pid
+                  for i in $(seq 1 60); do curl -fs -o /dev/null "${MOZIA_LIVE_URL}/up" && php -r 'exit(@fsockopen("127.0.0.1",18092)?0:1);' && break; sleep 1; done
+                  curl -fs -o /dev/null "${MOZIA_LIVE_URL}/up" && php -r 'exit(@fsockopen("127.0.0.1",18092)?0:1);' \
+                    || { echo "Core or Reverb did not come up"; exit 1; }
+                  cd - > /dev/null
+                  # Core allows 10 app signups a minute per IP; the Tier 2 suites used part of it.
+                  sleep 65
+                  MOZIA_LIVE_REVERB_PORT=18092 MOZIA_LIVE_REVERB_KEY=mozqkey \
+                    MOZIA_LIVE_REVERB_STOP="kill \$(cat /tmp/reverb.pid) 2>/dev/null; sleep 1" \
+                    MOZIA_LIVE_REVERB_START="cd ${CORE_DIR} && (nohup php artisan reverb:start --host=127.0.0.1 --port=18092 >> /tmp/reverb.log 2>&1 & echo \$! > /tmp/reverb.pid); sleep 3" \
+                    node --test --test-concurrency=1 test/live/*.live.test.js 2>&1 | tee test-results/live-b.txt
+                  exit ${PIPESTATUS[0]}
+            # Two skips by design: "503 with no transport" is covered without Reverb, and the
+            # rate-limit suite is opt-in (MOZIA_LIVE_RATE_LIMIT=1) because it spends the
+            # runner IP's failed-login budget.
+            - node-suite-summary:
+                file: test-results/live-b.txt
+                min: 57
+                skipped: 2
+      # The SDK in a real browser engine against this live Core and Reverb: test/browser/live.mjs
+      # serves dist/index.js as a native ES module (and pusher-js's browser build) from another
+      # origin, so every call is a real cross-origin request and the socket a browser WebSocket.
+      # Same pinned Chrome for Testing headless shell as browser-smoke; cimg/php lacks some of
+      # its system libraries, so they are installed when ldd reports them missing.
+      - when:
+          condition:
+            and: [<< parameters.realtime >>, << parameters.browser >>]
+          steps:
+            - run:
+                name: Chrome for Testing headless shell (pinned, checksum-verified)
+                command: |
+                  set -euo pipefail
+                  curl -fsSLo /tmp/chs.zip "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-headless-shell-linux64.zip"
+                  echo "${CHROME_SHA256}  /tmp/chs.zip" | sha256sum -c -
+                  python3 -c 'import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' /tmp/chs.zip "$HOME/chs"
+                  bin="$HOME/chs/chrome-headless-shell-linux64/chrome-headless-shell"
+                  chmod +x "$bin"
+                  missing=$(ldd "$bin" | awk '/not found/ {print $1}')
+                  if [ -n "$missing" ]; then
+                    echo "missing before install: $missing"
+                    sudo apt-get update -qq
+                    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+                      libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 \
+                      libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 \
+                      libasound2 libdbus-1-3 libexpat1 libx11-6 libxcb1 libxext6 fonts-liberation > /dev/null
+                  fi
+                  missing=$(ldd "$bin" | awk '/not found/ {print $1}')
+                  [ -z "$missing" ] || { echo "missing system libraries: $missing"; exit 1; }
+                  "$bin" --version | tee -a test-results/environment.txt
+            - core-up:
+                realtime: true
+            - run:
+                name: Live browser check (test/browser/live.mjs, headless Chromium vs this Core)
+                no_output_timeout: 5m
+                command: |
+                  set -uo pipefail
+                  MOZIA_LIVE_REVERB_PORT=18092 MOZIA_LIVE_REVERB_KEY=mozqkey \
+                    node test/browser/live.mjs "$HOME/chs/chrome-headless-shell-linux64/chrome-headless-shell" 2>&1 | tee test-results/browser-live.txt
+                  exit ${PIPESTATUS[0]}
+            - node-suite-summary:
+                file: test-results/browser-live.txt
+                min: 23
+      # Last, because it spends this job's failed-login budget (15 a minute per IP).
+      - when:
+          condition: << parameters.rate_limit >>
+          steps:
+            - core-up
+            - run:
+                name: Live rate-limit suite (opt-in, MOZIA_LIVE_RATE_LIMIT=1)
+                no_output_timeout: 5m
+                command: |
+                  set -uo pipefail
+                  MOZIA_LIVE_RATE_LIMIT=1 node --test test/live/ratelimit.live.test.js 2>&1 | tee test-results/live-ratelimit.txt
+                  exit ${PIPESTATUS[0]}
+            - node-suite-summary:
+                file: test-results/live-ratelimit.txt
+                min: 1
+      - run:
+          name: Server logs (on failure)
+          when: on_fail
+          command: |
+            mkdir -p test-results/logs
+            cp /tmp/serve.log /tmp/reverb.log /tmp/worker.log test-results/logs/ 2>/dev/null || true
+            tail -n 200 "$CORE_DIR/storage/logs/laravel.log" 2>/dev/null \
+              | sed -E 's/(APP_KEY|_SECRET|_TOKEN|PASSWORD)([=:"'"'"' ]+)[^[:space:]"'"'"',}]+/\1\2***/g' > test-results/logs/laravel-tail.txt || true
+      - store_artifacts:
+          path: test-results
+          destination: live-qualification
+
+workflows:
+  # Tier 1, automatic: the long-lived branches and review branches only.
+  checks:
+    when:
+      not: << pipeline.parameters.run_live_qualification >>
+    jobs:
+      - sdk-checks: &checks-branches
+          filters:
+            branches:
+              only:
+                - develop
+                - staging
+                - main
+                - /^(phase-0|fix|feat|chore|ci|security|brand|docs|remediation)\/.+/
+      - compat-node24: *checks-branches
+      - compat-shipped:
+          <<: *checks-branches
+          name: compat-node20
+          node: 20.19.6
+          requires:
+            - sdk-checks
+      - compat-shipped:
+          <<: *checks-branches
+          name: compat-node18
+          node: 18.20.8
+          requires:
+            - sdk-checks
+      - browser-smoke:
+          <<: *checks-branches
+          requires:
+            - sdk-checks
+      - audit-dev: *checks-branches
+
+  # Tiers 2/3, manual only: trigger with run_live_qualification=true (and live_realtime=true
+  # for Tier 3, live_rate_limit=true for the rate-limit suite, live_browser=true with
+  # live_realtime=true for the live browser check), then approve the hold.
+  live-qualification:
+    when: << pipeline.parameters.run_live_qualification >>
+    jobs:
+      - approve-live-qualification:
+          type: approval
+      - live-qualification:
+          realtime: << pipeline.parameters.live_realtime >>
+          rate_limit: << pipeline.parameters.live_rate_limit >>
+          browser: << pipeline.parameters.live_browser >>
+          context: mozia-core-read
+          requires:
+            - approve-live-qualification

@@ -1,0 +1,218 @@
+# Changelog
+
+All notable changes to `@mozia/js` are documented here. This project uses
+[semantic versioning](https://semver.org/), with the pre-1.0 convention that a breaking change
+bumps the **minor** version.
+
+## [0.3.0] — unreleased
+
+**Not published.** `0.2.0` is already on npm with different contents, so this work cannot ship
+under that number; `0.3.0` is the next version and the bump is mandatory rather than optional.
+
+**Release blockers — not test failures.** The source is verified (`npm run typecheck`,
+`npm test`, and the live suites against a disposable Mozia Core 1.0.0). What stands between it
+and a release is outside the code: merging the pull requests, publishing `0.3.0` to npm (whose
+`0.1.0`/`0.2.0` metadata says MIT; this package is Apache-2.0 from `0.3.0` on), and CI with access
+to Core for the live tier. `@mozia/react-native` can regenerate its lockfile only after `0.3.0`
+is published.
+
+Dependents must move explicitly: `^0.2.0` does **not** match `0.3.0` under npm's caret rule for
+`0.x` versions.
+
+### Breaking
+
+- **`RecordAcl.read.users` / `.write.users` now grant nobody.**
+  Dashboard members and app users have separate, overlapping id sequences, and the server
+  compared one `users` list against both — a confirmed privilege escalation. The server now
+  names a principal explicitly, and the ambiguous **grant** key fails closed rather than being
+  guessed.
+
+  Use **`app_users`** instead; it is added to both ACL sides and to both `field_access` maps,
+  and the `users` fields are kept only as `@deprecated` so existing code keeps compiling while
+  the editor flags it. Code that passes `users` compiles and sends successfully but the grant
+  has no effect, so **audit any call that sets an ACL** — this is the one change here that fails
+  silently rather than loudly.
+
+  `dashboard_users` exists on the server but is deliberately **not** exposed: an app-user session
+  has no way to learn a dashboard member's id. The new `RecordFieldAccess` interface is exported.
+
+  A record's creator is unaffected and never needed the ACL — the server admits them by
+  `created_by`.
+
+- **`field_access.*.users` goes the other way: it still applies, to both id spaces.**
+  `hidden_fields` and `readonly_fields` are restrictions, not grants, so making an ambiguous
+  entry name nobody would have _removed_ a redaction and exposed a field. An ambiguous
+  restriction therefore applies to both principal types — over-redaction, never over-exposure.
+
+  Nothing to change in your code, and no field becomes visible. A principal may be missing a
+  field that the entry was not written for; migrating it to `app_users` restores the exact set.
+
+- **A query that filters or orders on a field hidden from you is refused with 422.**
+  `records.query` with a `where`, `order` or `cursor` naming a field that
+  `field_access.hidden_fields` redacts from the caller anywhere in that collection now
+  fails with `"This query filters or orders on a field that is not readable for you."`
+  It previously returned 200 — and the membership, total, ordering and cursor of that
+  result set were together a readout of the hidden value. The cursor was the worst of
+  them: it carried the value base64-encoded in plaintext.
+
+  **Loud**: a `MoziaError` with `status: 422`. But `QueryParams` is unchanged, so this
+  is the second break in 0.3.0 with no compile-time signal — a type checker will not
+  find it for you. Affects app-user sessions and dashboard principals; a request
+  carrying only an app key is unaffected, as are master and secret keys. A paging loop
+  stops on its first call rather than part way through.
+
+- **An `app_users` relation pulled in through `?include=` no longer returns `email` or
+  `email_verified_at` to an app-user session.** `name` is unchanged, and dashboard and
+  key principals still receive both. **Silent** — the keys are simply absent. The SDK
+  exposes no `include=` parameter, so this reaches only callers hand-building the URL.
+- **A record pulled in through `?include=` is now filtered by its own field ACL.**
+  Included records previously returned `data` raw, bypassing `hidden_fields` entirely — a field
+  hidden on a direct read was visible through a relation. This affects callers who did nothing
+  wrong, including those already using `app_users`, and it is **silent**: the field is simply an
+  absent key. Audit any code reading a nested `included[...].data[...]` value.
+
+  The SDK does not expose an `include=` parameter, so this only reaches callers hand-building
+  the URL.
+
+- **Signup now sends the payload the server actually validates.** `SignupParams` changes from
+  `{email?, username?, password, data?}` to `{name, email, password, passwordConfirmation,
+deviceInfo?}`. The old shape was rejected with 422 on every call — the server requires `name`
+  and `password_confirmation`, and has never accepted `username` or `data`. `LoginParams` likewise
+  becomes `{email, password, deviceInfo?}`: `username` was never read.
+
+  `passwordConfirmation` is required and is sent verbatim. The SDK does not copy `password` into
+  it, so a mismatch is refused by the server rather than silently papered over.
+
+- **`LiveQueryEventPayload.record.acl` removed.** The realtime payload no longer carries the
+  record's ACL — it told a subscriber which other app users could read and write the record, and
+  which fields were hidden from whom.
+- **`LiveQueryEventPayload.record.data` is now optional.** A `record.removed` event carries only
+  the id.
+- **`File.path` removed.** The server never returns the storage path; it was internal layout and
+  nothing a client can act on. Reading `file.path` is now a compile error rather than a value that
+  was always `undefined`. `File` gains the fields `FileResource` does return: `app_user_id`
+  (null for key uploads), `updated_at` and, when loaded, `app_user`.
+- **`push.send`, `push.register` and `functions.invoke` are deprecated and fail locally.** They
+  never worked from this SDK: Core 1.0 serves those routes only to a server key (or a dashboard
+  session), which a client must never hold, so every call was a 401 — and even with a server key
+  push answers 501 and Cloud Code 503. The methods keep their signatures for source compatibility
+  but now reject immediately with a `MoziaError` coded `CLIENT_UNSUPPORTED`, status `0`, and send
+  **no request**. Code that caught the old 401 should check `code` instead.
+- **`livequery.subscribe` requires `reverbKey`, `reverbHost`, `reverbPort` and `reverbSecure`.**
+  The defaults it used (key `'mozia'`, port 6001 over http) match no Core deployment and produced
+  a socket that could never connect. A missing option now rejects with
+  `REALTIME_NOT_CONFIGURED` (status `0`) before any request, so no server-side subscription is
+  left behind.
+- **Failures without an HTTP answer are `MoziaError`s.** A network failure rejects with code
+  `NETWORK_ERROR`, status `0` and the platform error as `cause`, instead of the platform's own
+  `TypeError`; a 2xx whose body is not JSON rejects with `INVALID_RESPONSE` instead of a
+  `SyntaxError`.
+
+### Added
+
+- `DeviceInfo` type, and optional `deviceInfo` on signup and login. The SDK surface is camelCase
+  and is mapped to the `device_info.{device_name,os,browser}` the server accepts.
+- `AuthUser` type, including the `email_verified_at` the auth endpoints return.
+- A test suite (`npm test`): 9 cases asserting the exact request body, the snake_case mapping, and
+  that a 422 surfaces the server's per-field errors. They run against the built `dist/`, which is
+  what a consumer actually gets.
+- `onError` on `LiveQueryCallbacks`, bound to channel authorization failures and rejected
+  heartbeats. These previously failed silently — the subscription simply stopped delivering.
+- `record.removed` event, emitted when a record stops matching the query or stops being visible to
+  the subscriber. Distinct from a delete, and previously indistinguishable from silence.
+- `Mozia` accepts the realtime options (`reverbKey`, `reverbHost`, `reverbPort`, `reverbSecure`).
+  `livequery` read them, but the constructor took `MoziaConfig`, so passing them — as the README
+  showed — did not compile.
+- `onError` now also reports `REALTIME_TRANSPORT_UNAVAILABLE`, once per outage, when the WebSocket
+  server cannot be reached. The REST subscription still succeeds in that case, so the subscriber
+  previously had no way to tell a dead transport from a quiet collection.
+- `onError` reports `REALTIME_SUBSCRIPTION_EXPIRED` when a heartbeat answers `active: false`, and
+  heartbeats stop. The server had dropped the subscription; the SDK carried on as if subscribed.
+- `onReady` on `LiveQueryCallbacks`: called when the realtime channel is joined, and again each
+  time it is re-joined after the WebSocket recovers. `subscribe` resolving means the server
+  registered the subscription; `onReady` means events can arrive.
+- `MoziaError.retryAfter`, from the `Retry-After` header of a 429 (seconds or HTTP-date form).
+- `timeoutMs` client option: a request with no answer within it rejects with `TIMEOUT`. Unset
+  (the default), no timeout is added. The SDK still never retries on its own.
+- Optional `{ acl }` on `files.upload`, with the `FileAcl` and `FileUploadOptions` types, sent as
+  the JSON multipart field Core decodes. Without it a file stays uploader-only.
+- `MoziaRecord` declares the other fields Core's `RecordResource` returns: `app_id`, `included`,
+  `acl` and `created_by` (only to principals that may change the ACL) and `is_owner` (app-user
+  sessions).
+- `@mozia/js/package.json` is exported, so tooling that reads a dependency's manifest by name
+  (React Native's CLI, bundler plugins) no longer fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`.
+- `NOTICE`, and `author`, `repository`, `homepage`, `bugs` and `engines` (`node >=18`) in the
+  package metadata; the tarball now ships `LICENSE`, `NOTICE` and `CHANGELOG.md`. `prepack`
+  builds `dist/`, so a pack from a clean checkout is never empty.
+- A `default` export condition. With only `import` exported, a CommonJS resolver could not find
+  the package at all (`ERR_PACKAGE_PATH_NOT_EXPORTED` in Node, `Cannot find module` in Jest 29
+  and 30, even with a transform configured). It points at the same ESM build, so the package is
+  still **ESM-only**; this makes it resolvable, not CommonJS. Measured:
+  - Node `require()`: works on Node 20.19+ and 22.12+ (built-in `require(esm)`); fails with
+    `ERR_REQUIRE_ESM` on 18.x, 20.18 and 22.11. `import()` works on all of them.
+  - Jest 29.7 / 30.5: works when `transformIgnorePatterns` lets `@mozia/js` be transformed
+    (babel-jest with Babel 7); the default config fails, because node_modules is not transformed.
+  - Not tested: React Native's own Jest preset, Metro, Hermes.
+- Contract tests against the Core RC1 source: query and cursor serialization, pagination
+  metadata, file metadata, delete responses, error normalization, credential headers, package
+  exports, and livequery's REST and channel handling with `pusher-js` replaced in-process.
+  `npm test` now needs `--experimental-test-module-mocks` (Node 22.3+), which the script passes.
+- Live suites `test/live/core-rc1.live.test.js` and `test/live/realtime.live.test.js` for a
+  disposable server; the realtime one asserts events that actually arrived over a Reverb
+  WebSocket.
+- `DeleteResponse` type. `records.delete` and `files.delete` resolve to the `{ success, message }`
+  the server sends with its 200, instead of being typed `void`.
+- `files.download(appId, fileId)`, which fetches with the configured credentials instead of
+  returning a URL the caller must decorate itself.
+- Optional `acl` on `records.create`, `records.update` and `records.patch`, with the `RecordAcl`
+  and `RecordWriteOptions` types. Without it a session-created record is owner-scoped and invisible
+  to everyone else.
+
+### Changed
+
+- A failed response without a `code` in its body — typically a 413 or 429 from a proxy, whose
+  body is HTML — now gets the code Core assigns to that status (`PAYLOAD_TOO_LARGE`,
+  `RATE_LIMIT`, …) instead of none. `files.download` builds its errors the same way, so it now
+  carries `errors` too.
+- Realtime subscriptions are authorized per connection and per app: `subscribe` sends
+  `X-Connection-Id` and the Pusher auth endpoint is app-scoped.
+- `files.download` asks for JSON first (`Accept: application/json, application/octet-stream`).
+  Core renders its error envelope only to a client that prefers JSON, so a refused download used
+  to arrive as an HTML page and the error carried only `Request failed: 404`; it now carries the
+  server's message and code. A successful download is unchanged.
+- Error bodies are parsed defensively: a JSON `null`, an array, a string, a `null` message or a
+  non-string code fall back to `Request failed: <status>` and the status-derived code instead of
+  throwing a `TypeError` or leaking through.
+- App, collection, record and file ids must be positive integers (numbers or decimal strings).
+  Anything else — a slug, a collection name, `'1/../9'` — rejects locally with `INVALID_ARGUMENT`
+  (status `0`) and sends nothing: Core binds these by numeric id and answers a non-numeric one
+  with a code-less 500, and an unvalidated string could address another app's routes.
+  `appPath` throws the same error. `AppId` no longer claims slugs. `files.list` sends `limit`
+  and `skip` as encoded query parameters.
+- `MoziaConfig` documentation no longer describes `appKey` as the REST API key. A client ships a
+  public key type; writes need an app-user session; reads reach only the collections explicitly
+  opened to the caller.
+- `records.query` builds its query string with `URLSearchParams.append` instead of `set`. React
+  Native replaces the global `URLSearchParams` with a partial class whose `set` throws
+  `URLSearchParams.set is not implemented`, so on React Native (verified against 0.77.3's own
+  class) every query with `where`, `order`, `limit`, `skip`, `cursor` or `includeTotal` threw
+  before sending anything. Node and browsers send exactly the same request as before.
+- `livequery.subscribe` finds the `pusher-js` constructor in every export shape it ships: the
+  default export itself (Node, browser bundlers), a default of `{ Pusher }`, a named `Pusher`
+  export, or a default of `{ default: Pusher }`. Since pusher-js 8.5.0 its React Native build
+  exports `{ Pusher }`, and `^8.4.0` installs 8.6.0, so on React Native every subscribe threw
+  `TypeError: constructor is not callable`. `pusher-js` is now loaded before the REST
+  subscription; if it cannot be loaded or exports no constructor, `subscribe` rejects with
+  `REALTIME_CLIENT_UNAVAILABLE` (status 0) and sends nothing. The README shows how a browser
+  page without a bundler provides `pusher-js`, which has no ES module build.
+- Build tooling: `tsup` 9 (esbuild 0.28.2) replaces `tsup` 8 (esbuild 0.27.x), the only release
+  line with the fix for GHSA-g7r4-m6w7-qqqr (esbuild's development server on Windows; the build
+  never starts it). `dist/index.js` is byte-identical; `dist/index.d.ts` now writes its type
+  re-exports as one `export type { … }` instead of inline `type` modifiers. Building the SDK
+  needs Node 22.18+ or 24.11+; the published package still runs on Node 18+.
+
+### Server requirement
+
+Verified against Mozia Core 1.0.0 (`3fd73f4`), offline and live (PostgreSQL 16, with and
+without Reverb). Needs a server with the collection permission model (FIX-02B / FIX-02B.1). Against an older server
+the realtime auth endpoint and `X-Connection-Id` are not understood.

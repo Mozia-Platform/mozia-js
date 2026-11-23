@@ -9,7 +9,7 @@
  * import { Mozia } from '@mozia/js';
  *
  * const mozia = new Mozia({
- *   serverURL: 'https://api.mozia.io',
+ *   serverURL: 'https://your-mozia-server.com',
  *   appKey: 'your-app-key',
  * });
  *
@@ -25,44 +25,82 @@
  * ```
  */
 
-import { createAuth } from './auth.js';
-import { createFiles } from './files.js';
-import { createFunctions } from './functions.js';
-import { createPush } from './push.js';
-import { createRecords } from './records.js';
-import type { MoziaConfig } from './client.js';
+import { createAuth } from "./auth.js";
+import { createFiles } from "./files.js";
+import { createFunctions } from "./functions.js";
+import { createPush } from "./push.js";
+import { createRecords } from "./records.js";
+import * as livequery from "./livequery.js";
+import type { LiveQueryConfig } from "./livequery.js";
 
-export { MoziaError, appPath } from './client.js';
-export type { MoziaConfig } from './client.js';
+export { MoziaError, appPath } from "./client.js";
+export type { AuthResponse, AuthUser, MeResponse } from "./auth.js";
+export type { MoziaConfig } from "./client.js";
+export type {
+  LiveQueryCallbacks,
+  LiveQueryConfig,
+  LiveQueryEventPayload,
+  LiveQueryEventType,
+} from "./livequery.js";
 export type {
   AppId,
   AppUser,
+  DeleteResponse,
+  DeviceInfo,
   File,
+  FileAcl,
+  FileUploadOptions,
   Installation,
   LoginParams,
   MoziaRecord as Record,
   PaginatedResponse,
   PushPayload,
   QueryParams,
+  RecordAcl,
+  RecordFieldAccess,
+  RecordWriteOptions,
   SignupParams,
-} from './types.js';
+} from "./types.js";
 
-/** Main Mozia SDK client. */
+/**
+ * Main Mozia SDK client.
+ *
+ * Accepts the realtime connection options (`reverbKey`, `reverbHost`, `reverbPort`,
+ * `reverbSecure`) alongside the HTTP ones; they are used only by `livequery`.
+ */
 export class Mozia {
-  readonly config: MoziaConfig;
+  readonly config: LiveQueryConfig;
   readonly auth: ReturnType<typeof createAuth>;
   readonly records: ReturnType<typeof createRecords>;
   readonly files: ReturnType<typeof createFiles>;
   readonly push: ReturnType<typeof createPush>;
   readonly functions: ReturnType<typeof createFunctions>;
+  readonly livequery: {
+    subscribe: (
+      appId: import("./types.js").AppId,
+      collection: string,
+      query?: { where?: Record<string, unknown>; order?: string },
+      callbacks?: import("./livequery.js").LiveQueryCallbacks,
+    ) => ReturnType<typeof livequery.subscribe>;
+  };
 
-  constructor(config: MoziaConfig) {
+  constructor(config: LiveQueryConfig) {
     this.config = config;
     this.auth = createAuth(config);
     this.records = createRecords(config);
     this.files = createFiles(config);
     this.push = createPush(config);
     this.functions = createFunctions(config);
+    this.livequery = {
+      subscribe: (appId, collection, query, callbacks) =>
+        livequery.subscribe(
+          config,
+          appId,
+          collection,
+          query ?? {},
+          callbacks ?? {},
+        ),
+    };
   }
 
   /** Create a new client with the given session token. */

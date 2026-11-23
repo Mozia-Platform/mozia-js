@@ -12,8 +12,10 @@
 # - INFORMATIONAL  compat-node24 (the whole offline suite on Node 24), compat-node20 and
 #                  compat-node18 (the tarball sdk-checks packed, on the oldest Nodes the
 #                  package supports: the suites that need no module mocking run against its
-#                  dist/, plus the consumer check) and audit-dev (all dependencies, including
-#                  build tooling that is never shipped). Read them; do not gate merges on them.
+#                  dist/, plus the consumer check), browser-smoke (that dist/ as a native ES
+#                  module in headless Chromium, against an in-job stand-in for the Core API:
+#                  no Core, no realtime) and audit-dev (all dependencies, including build
+#                  tooling that is never shipped). Read them; do not gate merges on them.
 # - MANUAL         live-qualification (Tier 2: PostgreSQL 16, no realtime transport; Tier 3:
 #                  plus Reverb and a realtime worker) against Mozia Core 1.0.0.
 #
@@ -334,6 +336,60 @@ jobs:
           path: test-results
           destination: compat-node<< parameters.node >>
 
+  # INFORMATIONAL: the tarball's dist/index.js in a real browser engine. test/browser/run.mjs
+  # serves it as a native ES module (import map, no bundler) to headless Chromium and answers
+  # its requests from an in-process stand-in for the Core API on another origin, with Core's
+  # CORS policy: fetch/FormData/Blob/AbortController behaviour, request headers and bodies,
+  # multipart upload with an ACL, Blob download, error mapping, timeout, network failure,
+  # local refusals that send nothing (26 checks). It does not exercise Core (that is the live
+  # tier, which needs the mozia-core-read context) or realtime over a WebSocket.
+  # Chrome for Testing headless shell, pinned by version and sha256; the -browsers image
+  # carries its system libraries. No npm install: the harness uses Node built-ins only.
+  browser-smoke:
+    docker:
+      - image: cimg/node:24.12.0-browsers
+    resource_class: small
+    environment:
+      CHROME_VERSION: 158.0.8127.36
+      CHROME_SHA256: 2d3a23017323c54fd457a678e4351f895c4076d8050e39d5aa6247f93448b73a
+    steps:
+      - checkout
+      - attach_workspace:
+          at: /tmp/workspace
+      - record-environment
+      - run:
+          name: dist/ from the packed tarball
+          command: |
+            set -euo pipefail
+            sha256sum /tmp/workspace/mozia-js.tgz | tee -a test-results/environment.txt
+            test ! -e dist
+            mkdir -p /tmp/unpacked && tar -xzf /tmp/workspace/mozia-js.tgz -C /tmp/unpacked
+            cp -R /tmp/unpacked/package/dist dist
+      - run:
+          name: Chrome for Testing headless shell (pinned, checksum-verified)
+          command: |
+            set -euo pipefail
+            curl -fsSLo /tmp/chs.zip "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-headless-shell-linux64.zip"
+            echo "${CHROME_SHA256}  /tmp/chs.zip" | sha256sum -c -
+            python3 -c 'import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' /tmp/chs.zip "$HOME/chs"
+            bin="$HOME/chs/chrome-headless-shell-linux64/chrome-headless-shell"
+            chmod +x "$bin"
+            missing=$(ldd "$bin" | awk '/not found/ {print $1}')
+            [ -z "$missing" ] || { echo "missing system libraries: $missing"; exit 1; }
+            "$bin" --version | tee -a test-results/environment.txt
+      - run:
+          name: Browser smoke (test/browser/run.mjs)
+          command: |
+            set -uo pipefail
+            node test/browser/run.mjs "$HOME/chs/chrome-headless-shell-linux64/chrome-headless-shell" 2>&1 | tee test-results/browser.txt
+            exit ${PIPESTATUS[0]}
+      - node-suite-summary:
+          file: test-results/browser.txt
+          min: 26
+      - store_artifacts:
+          path: test-results
+          destination: browser-smoke
+
   # INFORMATIONAL: every dependency, including build tooling (tsup/esbuild) that is never
   # shipped. The shipped dependency tree is audited by sdk-checks, which is required.
   audit-dev:
@@ -495,6 +551,10 @@ workflows:
           <<: *checks-branches
           name: compat-node18
           node: 18.20.8
+          requires:
+            - sdk-checks
+      - browser-smoke:
+          <<: *checks-branches
           requires:
             - sdk-checks
       - audit-dev: *checks-branches

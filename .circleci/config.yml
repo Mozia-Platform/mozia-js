@@ -41,6 +41,10 @@ parameters:
     type: boolean
     default: false
     description: Also start Reverb and a realtime queue worker and run the realtime suite (Tier 3).
+  live_rate_limit:
+    type: boolean
+    default: false
+    description: Also run the opt-in rate-limit suite last (it spends the job's failed-login budget).
   core_sha:
     type: string
     # Mozia-Platform/mozia-core main at the Core 1.0.0 release (3fd73f4). The RC1 commit this
@@ -409,6 +413,9 @@ jobs:
       realtime:
         type: boolean
         default: false
+      rate_limit:
+        type: boolean
+        default: false
     environment:
       CORE_DIR: /home/circleci/mozia-core
       MOZIA_LIVE_URL: http://127.0.0.1:8133
@@ -536,6 +543,21 @@ jobs:
                 file: test-results/live-b.txt
                 min: 57
                 skipped: 2
+      # Last, because it spends this job's failed-login budget (15 a minute per IP). Core is
+      # still serving from the tier above.
+      - when:
+          condition: << parameters.rate_limit >>
+          steps:
+            - run:
+                name: Live rate-limit suite (opt-in, MOZIA_LIVE_RATE_LIMIT=1)
+                no_output_timeout: 5m
+                command: |
+                  set -uo pipefail
+                  MOZIA_LIVE_RATE_LIMIT=1 node --test test/live/ratelimit.live.test.js 2>&1 | tee test-results/live-ratelimit.txt
+                  exit ${PIPESTATUS[0]}
+            - node-suite-summary:
+                file: test-results/live-ratelimit.txt
+                min: 1
       - run:
           name: Server logs (on failure)
           when: on_fail
@@ -582,7 +604,7 @@ workflows:
       - audit-dev: *checks-branches
 
   # Tiers 2/3, manual only: trigger with run_live_qualification=true (and live_realtime=true
-  # for Tier 3), then approve the hold.
+  # for Tier 3, live_rate_limit=true for the rate-limit suite), then approve the hold.
   live-qualification:
     when: << pipeline.parameters.run_live_qualification >>
     jobs:
@@ -590,6 +612,7 @@ workflows:
           type: approval
       - live-qualification:
           realtime: << pipeline.parameters.live_realtime >>
+          rate_limit: << pipeline.parameters.live_rate_limit >>
           context: mozia-core-read
           requires:
             - approve-live-qualification

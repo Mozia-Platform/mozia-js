@@ -112,6 +112,44 @@ commands:
               if command -v php >/dev/null; then echo "php:        $(php -r 'echo PHP_VERSION;')"; fi
             } | tee test-results/environment.txt
 
+  # A process started with `nohup … &` in a step does not outlive that step (job 49: Core
+  # refused connections in the step after Tier 3), so the opt-in checks that follow the tiers
+  # start Core again in a background step, which lives until the job ends.
+  core-up:
+    description: Start the disposable Core (artisan serve; with realtime, also Reverb and the realtime worker) for the rest of the job.
+    parameters:
+      realtime:
+        type: boolean
+        default: false
+    steps:
+      - run:
+          name: Start Core in the background (with Reverb and the realtime worker = << parameters.realtime >>)
+          background: true
+          command: |
+            set -uo pipefail
+            cd "$CORE_DIR"
+            # Already started by an earlier opt-in check in this job: nothing to do.
+            if curl -fs -o /dev/null "${MOZIA_LIVE_URL}/up"; then echo "Core already up"; exit 0; fi
+            if [ "<< parameters.realtime >>" = true ]; then
+              php artisan reverb:start --host=127.0.0.1 --port=18092 >> /tmp/reverb.log 2>&1 &
+              echo $! > /tmp/reverb.pid
+              php artisan queue:work database --queue=realtime --sleep=1 --tries=1 >> /tmp/worker.log 2>&1 &
+            fi
+            php artisan serve --host=127.0.0.1 --port=8133 --no-reload >> /tmp/serve.log 2>&1 &
+            echo $! > /tmp/serve.pid
+            wait
+      - run:
+          name: Wait for Core
+          command: |
+            set -euo pipefail
+            up() {
+              curl -fs -o /dev/null "${MOZIA_LIVE_URL}/up" || return 1
+              [ "<< parameters.realtime >>" != true ] || php -r 'exit(@fsockopen("127.0.0.1",18092)?0:1);'
+            }
+            for i in $(seq 1 60); do up && break; sleep 1; done
+            up || { echo "Core did not come up"; tail -n 20 /tmp/serve.log /tmp/reverb.log 2>/dev/null; exit 1; }
+            echo "Core up at ${MOZIA_LIVE_URL}"
+
   node-suite-summary:
     description: Fail unless the TAP summary shows at least << parameters.min >> tests, no failures and exactly << parameters.skipped >> skipped.
     parameters:
@@ -596,6 +634,8 @@ jobs:
                   missing=$(ldd "$bin" | awk '/not found/ {print $1}')
                   [ -z "$missing" ] || { echo "missing system libraries: $missing"; exit 1; }
                   "$bin" --version | tee -a test-results/environment.txt
+            - core-up:
+                realtime: true
             - run:
                 name: Live browser check (test/browser/live.mjs, headless Chromium vs this Core)
                 no_output_timeout: 5m
@@ -607,11 +647,11 @@ jobs:
             - node-suite-summary:
                 file: test-results/browser-live.txt
                 min: 23
-      # Last, because it spends this job's failed-login budget (15 a minute per IP). Core is
-      # still serving from the tier above.
+      # Last, because it spends this job's failed-login budget (15 a minute per IP).
       - when:
           condition: << parameters.rate_limit >>
           steps:
+            - core-up
             - run:
                 name: Live rate-limit suite (opt-in, MOZIA_LIVE_RATE_LIMIT=1)
                 no_output_timeout: 5m

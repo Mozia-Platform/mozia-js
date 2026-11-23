@@ -25,11 +25,10 @@
 #   triggered pipeline AND an approval.
 # - No orbs, no schedules, no parallelism, no Docker layer caching.
 #
-# Secrets: the `checks` jobs need none. Tiers 2/3 read MOZIA_CORE_READ_TOKEN from the restricted
-# context `mozia-core-read` (a fine-grained token: Contents read-only on mozia-core, nothing
-# else). It is never written to disk or printed. Without it the job stops with a message.
-# EXTERNAL BLOCKER: that context does not exist in the Mozia-Platform CircleCI organization yet;
-# the owner must create it before the live tier can run.
+# Secrets: the `checks` jobs need none. Tiers 2/3 read MOZIA_CORE_DEPLOY_KEY_B64 from the
+# restricted context `mozia-core-read`: a read-only deploy key valid only for
+# Mozia-Platform/mozia-core. It is decoded to a 0600 file only for the clone, never printed,
+# and deleted right after. Without it the job stops with a message.
 
 version: 2.1
 
@@ -416,21 +415,30 @@ jobs:
     steps:
       - checkout
       - run:
-          name: Read-only access to mozia-core
+          name: Read-only access to mozia-core (deploy key from the mozia-core-read context)
           command: |
+            # BRIEF-03 §3 canonical checkout. Never `set -x` here; the key is never printed and
+            # is deleted as soon as the clone is done (and on any failure, by the trap).
             set -euo pipefail
-            if [ -z "${MOZIA_CORE_READ_TOKEN:-}" ]; then
-              echo "MOZIA_CORE_READ_TOKEN is not available. Attach the restricted context 'mozia-core-read'"
-              echo "(a fine-grained token with Contents: read-only on Mozia-Platform/mozia-core). Nothing was run."
+            if [ -z "${MOZIA_CORE_DEPLOY_KEY_B64:-}" ]; then
+              echo "MOZIA_CORE_DEPLOY_KEY_B64 is not available. Attach the restricted context 'mozia-core-read'"
+              echo "(a read-only deploy key for Mozia-Platform/mozia-core). Nothing was run."
               exit 1
             fi
-            auth=$(printf 'x-access-token:%s' "$MOZIA_CORE_READ_TOKEN" | base64 | tr -d '\n')
-            git init -q "$CORE_DIR"
-            git -C "$CORE_DIR" -c http.extraHeader="Authorization: Basic ${auth}" \
-              fetch -q --depth 1 https://github.com/Mozia-Platform/mozia-core.git << pipeline.parameters.core_sha >>
-            git -C "$CORE_DIR" checkout -q FETCH_HEAD
-            test "$(git -C "$CORE_DIR" rev-parse HEAD)" = "<< pipeline.parameters.core_sha >>"
-            echo "mozia-core at $(git -C "$CORE_DIR" rev-parse HEAD)"
+            CORE_SHA=<< pipeline.parameters.core_sha >>
+            trap 'rm -f ~/.ssh/mozia_core_ro' EXIT
+            install -d -m 700 ~/.ssh
+            printf '%s' "$MOZIA_CORE_DEPLOY_KEY_B64" | base64 -d > ~/.ssh/mozia_core_ro
+            chmod 600 ~/.ssh/mozia_core_ro
+            # GitHub's published ed25519 host key (docs.github.com "GitHub's SSH key fingerprints")
+            echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' >> ~/.ssh/known_hosts
+            GIT_SSH_COMMAND='ssh -i ~/.ssh/mozia_core_ro -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes' \
+              git clone --quiet --no-tags git@github.com:Mozia-Platform/mozia-core.git "$CORE_DIR"
+            git -C "$CORE_DIR" checkout --quiet "$CORE_SHA"
+            rm -f ~/.ssh/mozia_core_ro
+            test ! -e ~/.ssh/mozia_core_ro
+            test "$(git -C "$CORE_DIR" rev-parse HEAD)" = "$CORE_SHA"
+            echo "mozia-core at $(git -C "$CORE_DIR" rev-parse HEAD) ($(git -C "$CORE_DIR" log -1 --format=%s))"
       - run:
           name: Image setup:Node.js 22.23.4 (pinned, checksum-verified; as mozia-core's CircleCI)
           command: |

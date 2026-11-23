@@ -17,7 +17,8 @@
 #                  no Core, no realtime) and audit-dev (all dependencies, including build
 #                  tooling that is never shipped). Read them; do not gate merges on them.
 # - MANUAL         live-qualification (Tier 2: PostgreSQL 16, no realtime transport; Tier 3:
-#                  plus Reverb and a realtime worker) against Mozia Core 1.0.0.
+#                  plus Reverb and a realtime worker; opt-in: the rate-limit suite, and the
+#                  SDK in headless Chromium against the same Core) against Mozia Core 1.0.0.
 #
 # Cost controls (CircleCI Free plan, Docker small = 5 credits/min):
 # - `checks` is the only automatic workflow, on the branches listed in its filter.
@@ -45,6 +46,10 @@ parameters:
     type: boolean
     default: false
     description: Also run the opt-in rate-limit suite last (it spends the job's failed-login budget).
+  live_browser:
+    type: boolean
+    default: false
+    description: With live_realtime, also run the SDK in headless Chromium against the live Core and Reverb.
   core_sha:
     type: string
     # Mozia-Platform/mozia-core main at the Core 1.0.0 release (3fd73f4). The RC1 commit this
@@ -352,7 +357,7 @@ jobs:
     docker:
       - image: cimg/node:24.12.0-browsers
     resource_class: small
-    environment:
+    environment: &chrome-pin
       CHROME_VERSION: 158.0.8127.36
       CHROME_SHA256: 2d3a23017323c54fd457a678e4351f895c4076d8050e39d5aa6247f93448b73a
     steps:
@@ -416,7 +421,11 @@ jobs:
       rate_limit:
         type: boolean
         default: false
+      browser:
+        type: boolean
+        default: false
     environment:
+      <<: *chrome-pin
       CORE_DIR: /home/circleci/mozia-core
       MOZIA_LIVE_URL: http://127.0.0.1:8133
     steps:
@@ -543,6 +552,47 @@ jobs:
                 file: test-results/live-b.txt
                 min: 57
                 skipped: 2
+      # The SDK in a real browser engine against this live Core and Reverb: test/browser/live.mjs
+      # serves dist/index.js as a native ES module (and pusher-js's browser build) from another
+      # origin, so every call is a real cross-origin request and the socket a browser WebSocket.
+      # Same pinned Chrome for Testing headless shell as browser-smoke; cimg/php lacks some of
+      # its system libraries, so they are installed when ldd reports them missing.
+      - when:
+          condition:
+            and: [<< parameters.realtime >>, << parameters.browser >>]
+          steps:
+            - run:
+                name: Chrome for Testing headless shell (pinned, checksum-verified)
+                command: |
+                  set -euo pipefail
+                  curl -fsSLo /tmp/chs.zip "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-headless-shell-linux64.zip"
+                  echo "${CHROME_SHA256}  /tmp/chs.zip" | sha256sum -c -
+                  python3 -c 'import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' /tmp/chs.zip "$HOME/chs"
+                  bin="$HOME/chs/chrome-headless-shell-linux64/chrome-headless-shell"
+                  chmod +x "$bin"
+                  missing=$(ldd "$bin" | awk '/not found/ {print $1}')
+                  if [ -n "$missing" ]; then
+                    echo "missing before install: $missing"
+                    sudo apt-get update -qq
+                    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+                      libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 \
+                      libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 \
+                      libasound2 libdbus-1-3 libexpat1 libx11-6 libxcb1 libxext6 fonts-liberation > /dev/null
+                  fi
+                  missing=$(ldd "$bin" | awk '/not found/ {print $1}')
+                  [ -z "$missing" ] || { echo "missing system libraries: $missing"; exit 1; }
+                  "$bin" --version | tee -a test-results/environment.txt
+            - run:
+                name: Live browser check (test/browser/live.mjs, headless Chromium vs this Core)
+                no_output_timeout: 5m
+                command: |
+                  set -uo pipefail
+                  MOZIA_LIVE_REVERB_PORT=18092 MOZIA_LIVE_REVERB_KEY=mozqkey \
+                    node test/browser/live.mjs "$HOME/chs/chrome-headless-shell-linux64/chrome-headless-shell" 2>&1 | tee test-results/browser-live.txt
+                  exit ${PIPESTATUS[0]}
+            - node-suite-summary:
+                file: test-results/browser-live.txt
+                min: 23
       # Last, because it spends this job's failed-login budget (15 a minute per IP). Core is
       # still serving from the tier above.
       - when:
@@ -604,7 +654,8 @@ workflows:
       - audit-dev: *checks-branches
 
   # Tiers 2/3, manual only: trigger with run_live_qualification=true (and live_realtime=true
-  # for Tier 3, live_rate_limit=true for the rate-limit suite), then approve the hold.
+  # for Tier 3, live_rate_limit=true for the rate-limit suite, live_browser=true with
+  # live_realtime=true for the live browser check), then approve the hold.
   live-qualification:
     when: << pipeline.parameters.run_live_qualification >>
     jobs:
@@ -613,6 +664,7 @@ workflows:
       - live-qualification:
           realtime: << pipeline.parameters.live_realtime >>
           rate_limit: << pipeline.parameters.live_rate_limit >>
+          browser: << pipeline.parameters.live_browser >>
           context: mozia-core-read
           requires:
             - approve-live-qualification

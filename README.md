@@ -29,8 +29,8 @@ cd mozia-js && npm ci && npm run build && npm pack   # then: npm install ./mozia
 ```
 
 Requires Mozia Core 1.0.0 and a runtime with `fetch`, `FormData`, `Blob` and
-`AbortController` (browsers, React Native, Node 18+). Developing the SDK itself (`npm test`)
-needs Node 22.3+ (see `.nvmrc`).
+`AbortController` (browsers, React Native, Node 18+). Developing the SDK itself (`npm run build`,
+`npm test`) needs Node 22.18+ or 24.11+ (see `.nvmrc`).
 
 The package is **ESM only**. Use `import`. `require('@mozia/js')` works only where Node loads
 ES modules synchronously (Node 20.19+ or 22.12+). Under Jest, let it be transformed:

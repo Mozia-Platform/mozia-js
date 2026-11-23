@@ -192,6 +192,11 @@ deviceInfo?}`. The old shape was rejected with 422 on every call — the server 
 - `MoziaConfig` documentation no longer describes `appKey` as the REST API key. A client ships a
   public key type; writes need an app-user session; reads reach only the collections explicitly
   opened to the caller.
+- Build tooling: `tsup` 9 (esbuild 0.28.2) replaces `tsup` 8 (esbuild 0.27.x), the only release
+  line with the fix for GHSA-g7r4-m6w7-qqqr (esbuild's development server on Windows; the build
+  never starts it). `dist/index.js` is byte-identical; `dist/index.d.ts` now writes its type
+  re-exports as one `export type { … }` instead of inline `type` modifiers. Building the SDK
+  needs Node 22.18+ or 24.11+; the published package still runs on Node 18+.
 
 ### Server requirement
 

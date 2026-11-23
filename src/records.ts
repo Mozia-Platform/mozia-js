@@ -12,16 +12,19 @@ import type {
 export function createRecords(config: MoziaConfig) {
   return {
     query: async (appId: AppId, collectionId: number, params: QueryParams = {}) => {
+      // append(), never set(): React Native's global URLSearchParams implements only the
+      // constructor, append() and toString(); its set() throws "not implemented". Each key
+      // is added at most once, so append() sends exactly what set() would.
       const qs = new URLSearchParams();
-      if (params.where) qs.set('where', JSON.stringify(params.where));
-      if (params.order) qs.set('order', params.order);
-      if (params.limit != null) qs.set('limit', String(params.limit));
-      if (params.skip != null) qs.set('skip', String(params.skip));
-      if (params.cursor) qs.set('cursor', params.cursor);
+      if (params.where) qs.append('where', JSON.stringify(params.where));
+      if (params.order) qs.append('order', params.order);
+      if (params.limit != null) qs.append('limit', String(params.limit));
+      if (params.skip != null) qs.append('skip', String(params.skip));
+      if (params.cursor) qs.append('cursor', params.cursor);
       const cursorDirection = params.cursorDirection ?? params.cursor_direction;
-      if (cursorDirection) qs.set('cursorDirection', cursorDirection);
+      if (cursorDirection) qs.append('cursorDirection', cursorDirection);
       const includeTotal = params.includeTotal ?? params.include_total;
-      if (includeTotal === false) qs.set('includeTotal', 'false');
+      if (includeTotal === false) qs.append('includeTotal', 'false');
       const query = qs.toString();
       return request<PaginatedResponse<MoziaRecord>>(
         config,

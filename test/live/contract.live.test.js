@@ -152,7 +152,10 @@ if (!BASE) {
     await assert.rejects(() => gone.records.query(env.appId, env.collections.texts), (e) => e.code === 'NETWORK_ERROR' && e.status === 0);
   });
 
-  test('a non-numeric id is refused locally; sent by hand, Core answers a code-less 500', async () => {
+  // Core 1.0.0 final (fef7f96, N2) constrains model-bound ids to digits, so a non-numeric
+  // segment matches no route and gets the same 404 envelope as a missing id. Earlier Core
+  // answered a code-less 500 here.
+  test('a non-numeric id is refused locally; sent by hand, Core answers 404 NOT_FOUND', async () => {
     await assert.rejects(
       () => owner.client.records.query(env.appId, 'texts'),
       (e) => e instanceof MoziaError && e.status === 0 && e.code === 'INVALID_ARGUMENT',
@@ -162,8 +165,8 @@ if (!BASE) {
         'X-Mozia-Session-Token': owner.client.config.sessionToken },
     });
     const body = await raw.json().catch(() => null);
-    assert.equal(raw.status, 500);
-    assert.equal(body?.code, undefined);
+    assert.equal(raw.status, 404);
+    assert.deepEqual(body, { success: false, message: 'Resource not found.', code: 'NOT_FOUND' });
   });
 
   test('realtime without explicit Reverb options fails locally and registers nothing', async () => {

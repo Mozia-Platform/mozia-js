@@ -52,9 +52,10 @@ parameters:
     description: With live_realtime, also run the SDK in headless Chromium against the live Core and Reverb.
   core_sha:
     type: string
-    # Mozia-Platform/mozia-core main at the Core 1.0.0 release (3fd73f4). The RC1 commit this
-    # used to name (5faf65f) does not exist in the sanitized mozia-core repository.
-    default: 3fd73f4da3985c2c58a77a368c12f2d37638c1ef
+    # Mozia-Platform/mozia-core main at the final Core 1.0.0 (fef7f96: N1/N2 and the 2FA
+    # fixes on top of 3fd73f4). The RC1 commit this once named (5faf65f) does not exist in
+    # the sanitized mozia-core repository.
+    default: fef7f9695f1aaa9b4a0d357ec484e96c6608a2bb
     description: Exact mozia-core commit to qualify against.
 
 # Pinned exactly. Verified on Docker Hub on 2026-11-22. Node 22.23.4 is the version

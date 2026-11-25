@@ -143,7 +143,7 @@ body or an empty body never throws anything but a `MoziaError`.
 | `CLIENT_UNSUPPORTED` | A server-key feature called from a client (see below). No request was sent. |
 | `REALTIME_NOT_CONFIGURED` | `livequery.subscribe` without the Reverb options. No request was sent. |
 | `REALTIME_CLIENT_UNAVAILABLE` | `livequery.subscribe` could not load `pusher-js` or found no `Pusher` constructor in it. No request was sent. |
-| `INVALID_ARGUMENT` | An app, collection, record or file id that is not a positive integer (Core binds them by numeric id and answers anything else with a code-less 500). No request was sent. |
+| `INVALID_ARGUMENT` | An app, collection, record or file id that is not a positive integer; the SDK checks ids locally. No request was sent. (Sent by hand, a non-numeric collection id gets `404 NOT_FOUND` from Core 1.0.0.) |
 
 A 2xx answer whose body is not JSON (a captive portal, a misrouted proxy) rejects with
 `INVALID_RESPONSE` and that status. The SDK **never retries** a request on its own — whether a

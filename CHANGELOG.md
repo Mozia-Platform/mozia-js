@@ -185,8 +185,9 @@ deviceInfo?}`. The old shape was rejected with 422 on every call — the server 
   throwing a `TypeError` or leaking through.
 - App, collection, record and file ids must be positive integers (numbers or decimal strings).
   Anything else — a slug, a collection name, `'1/../9'` — rejects locally with `INVALID_ARGUMENT`
-  (status `0`) and sends nothing: Core binds these by numeric id and answers a non-numeric one
-  with a code-less 500, and an unvalidated string could address another app's routes.
+  (status `0`) and sends nothing: Core binds these by numeric id (sent by hand, a non-numeric
+  collection id gets `404 NOT_FOUND` from Core 1.0.0), and an unvalidated string could address
+  another app's routes.
   `appPath` throws the same error. `AppId` no longer claims slugs. `files.list` sends `limit`
   and `skip` as encoded query parameters.
 - `MoziaConfig` documentation no longer describes `appKey` as the REST API key. A client ships a
@@ -213,6 +214,6 @@ deviceInfo?}`. The old shape was rejected with 422 on every call — the server 
 
 ### Server requirement
 
-Verified against Mozia Core 1.0.0 (`3fd73f4`), offline and live (PostgreSQL 16, with and
-without Reverb). Needs a server with the collection permission model (FIX-02B / FIX-02B.1). Against an older server
+Verified against Mozia Core 1.0.0 (`fef7f9695f1aaa9b4a0d357ec484e96c6608a2bb`), offline and
+live (PostgreSQL 16, with and without Reverb). Needs a server with the collection permission model (FIX-02B / FIX-02B.1). Against an older server
 the realtime auth endpoint and `X-Connection-Id` are not understood.

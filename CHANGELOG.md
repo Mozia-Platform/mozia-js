@@ -4,17 +4,12 @@ All notable changes to `@mozia/js` are documented here. This project uses
 [semantic versioning](https://semver.org/), with the pre-1.0 convention that a breaking change
 bumps the **minor** version.
 
-## [0.3.0] — unreleased
+## [0.3.0] — 2026-11-25
 
-**Not published.** `0.2.0` is already on npm with different contents, so this work cannot ship
-under that number; `0.3.0` is the next version and the bump is mandatory rather than optional.
-
-**Release blockers — not test failures.** The source is verified (`npm run typecheck`,
-`npm test`, and the live suites against a disposable Mozia Core 1.0.0). What stands between it
-and a release is outside the code: merging the pull requests, publishing `0.3.0` to npm (whose
-`0.1.0`/`0.2.0` metadata says MIT; this package is Apache-2.0 from `0.3.0` on), and CI with access
-to Core for the live tier. `@mozia/react-native` can regenerate its lockfile only after `0.3.0`
-is published.
+Published to npm. `0.2.0` was already on npm with different contents, so this work ships as
+`0.3.0`. Verified with `npm run typecheck`, `npm test`, and the live suites against a disposable
+Mozia Core 1.0.0. The `0.1.0`/`0.2.0` metadata says MIT; this package is Apache-2.0 from `0.3.0`
+on.
 
 Dependents must move explicitly: `^0.2.0` does **not** match `0.3.0` under npm's caret rule for
 `0.x` versions.

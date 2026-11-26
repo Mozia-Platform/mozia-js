@@ -13,22 +13,20 @@
 
 ---
 
-> **Availability.** This branch is **0.3.0**, for Mozia Core 1.0.0. npm has only **0.2.0**, which predates the Core 1.0 contract. Check which version you have before relying on anything here.
+> **Availability.** **0.3.0** is on npm. The older 0.1.0 and 0.2.0 predate the Mozia Core 1.0 contract; check which version you have before relying on anything here.
 
 Mozia JavaScript/TypeScript SDK for MBaaS — a thin wrapper around the Mozia API.
 
 ## Installation
 
-**`0.3.0` is not published yet.** npm has `0.2.0`, which predates the Mozia Core 1.0 contract
-(its signup is refused with 422 on every call), so until 0.3.0 is on npm, install it from a
-source checkout:
-
 ```bash
-git clone https://github.com/Mozia-Platform/mozia-js.git
-cd mozia-js && npm ci && npm run build && npm pack   # then: npm install ./mozia-js-0.3.0.tgz
+npm install @mozia/js@^0.3.0
 ```
 
-Requires Mozia Core 1.0.0 and a runtime with `fetch`, `FormData`, `Blob` and
+Do not use 0.2.0 or earlier: they predate the Mozia Core 1.0 contract (signup is refused with
+422 on every call).
+
+Requires Mozia Core 1.0.0 or later and a runtime with `fetch`, `FormData`, `Blob` and
 `AbortController` (browsers, React Native, Node 18+). Developing the SDK itself (`npm run build`,
 `npm test`) needs Node 22.18+ or 24.11+ (see `.nvmrc`).
 

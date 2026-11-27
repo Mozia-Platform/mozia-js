@@ -271,11 +271,11 @@ server, never by shipping a server key.
 
 The Mozia Core docs cover the server side of everything above:
 
-- [JavaScript SDK guide](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/sdks/javascript.md)
-- [Authentication](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/authentication.md)
-- [Security and keys](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/security.md)
-- [Realtime](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/guide/realtime.md)
-- [API errors](https://github.com/Mozia-Platform/mozia-docs/blob/main/docs/api/errors.md)
+- [JavaScript SDK guide](https://mozia.zossia.com/docs/sdks/javascript)
+- [Authentication](https://mozia.zossia.com/docs/guide/authentication)
+- [Security and keys](https://mozia.zossia.com/docs/guide/security)
+- [Realtime](https://mozia.zossia.com/docs/guide/realtime)
+- [API errors](https://mozia.zossia.com/docs/api/errors)
 
 ## Development
 

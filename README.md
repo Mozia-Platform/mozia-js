@@ -136,6 +136,37 @@ field; the server answers 422 otherwise.
 `update` replaces a record's data; `patch` merges fields. Only a record's creator may change its
 ACL (`{ acl }` as the last argument).
 
+### A write can return a receipt instead of the record
+
+Since Mozia Core 1.1.2, a create or update returns the record only to a caller that may read it.
+A caller that may write but not read (a collaborator named only in `acl.write`, a write-only
+"inbox" collection, a key without `records.read`) gets a receipt:
+`{ id, app_id, collection_id, readable: false, created_at, updated_at }`, with no `data`, `acl`
+or owner. The write still happened.
+
+```ts
+import { isReadable } from '@mozia/js';
+
+const { data: written } = await client.records.create(appId, inboxId, { body: 'hi' });
+if (isReadable(written)) {
+  console.log(written.data.body);
+} else {
+  // Withheld, not empty: keep what you sent, or read it with a principal that may.
+  console.log('stored as', written.id);
+}
+```
+
+`create`, `update` and `patch` resolve to `Record | MoziaRecordReceipt`, so TypeScript asks you
+to narrow before reading `.data`. `get` and `query` always return records.
+
+### `data` is always an object
+
+Core stores a map whose keys are exactly `"0"`, `"1"`, … `"n-1"` (and `{}`) as a JSON list, and a
+record whose fields are all hidden from you arrives with `data: []`. The SDK turns `[]` into `{}`
+and a non-empty list into a map keyed by index, on REST responses and realtime events alike, so
+no value is lost. Values nested inside `data` are passed through as stored: a nested `{}` comes
+back as `[]`. Use keys that are not the sequence `0..n-1` (for example `"k0"`), or a list.
+
 ## Files
 
 Files need a session client: a public key alone can't list, upload or read them, and an app user

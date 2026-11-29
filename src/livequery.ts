@@ -1,5 +1,6 @@
 import { request, appPath, MoziaError } from './client.js';
 import type { MoziaConfig } from './client.js';
+import { asObject } from './record-shape.js';
 import type { AppId, MoziaRecord } from './types.js';
 
 /** Realtime event types. */
@@ -15,7 +16,8 @@ export interface LiveQueryEventPayload {
   collection_id: number;
   record: {
     id: number;
-    data?: Record<string, unknown>;
+    /** As sent: a list when the map's keys are `0..n-1` or every field is hidden. Callbacks get an object. */
+    data?: Record<string, unknown> | unknown[];
     created_at?: string;
     updated_at?: string;
   };
@@ -205,7 +207,7 @@ export async function subscribe(
   const toRecord = (p: LiveQueryEventPayload['record'], cid: number): MoziaRecord => ({
     id: p.id,
     collection_id: cid,
-    data: p.data ?? {},
+    data: asObject(p.data),
     created_at: p.created_at ?? '',
     updated_at: p.updated_at ?? '',
   });

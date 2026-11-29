@@ -1,5 +1,6 @@
 import { request, appPath, idSegment } from './client.js';
 import type { MoziaConfig } from './client.js';
+import { normalizeRecordPage, normalizeRecordResponse } from './record-shape.js';
 import type {
   AppId,
   DeleteResponse,
@@ -7,6 +8,7 @@ import type {
   PaginatedResponse,
   QueryParams,
   RecordWriteOptions,
+  RecordWriteResult,
 } from './types.js';
 
 export function createRecords(config: MoziaConfig) {
@@ -26,19 +28,22 @@ export function createRecords(config: MoziaConfig) {
       const includeTotal = params.includeTotal ?? params.include_total;
       if (includeTotal === false) qs.append('includeTotal', 'false');
       const query = qs.toString();
-      return request<PaginatedResponse<MoziaRecord>>(
+      return normalizeRecordPage(await request<PaginatedResponse<MoziaRecord>>(
         config,
         appPath(appId, `/collections/${idSegment(collectionId, 'collectionId')}/records${query ? `?${query}` : ''}`),
-      );
+      ));
     },
     get: async (appId: AppId, collectionId: number, recordId: number) =>
-      request<{ data: MoziaRecord }>(
+      normalizeRecordResponse(await request<{ data: MoziaRecord }>(
         config,
         appPath(appId, `/collections/${idSegment(collectionId, 'collectionId')}/records/${idSegment(recordId, 'recordId')}`),
-      ),
+      )),
     /**
      * Create a record. Requires an app-user session token — a public app key alone is
      * not authorized to write. Without `options.acl` the record is owner-scoped.
+     *
+     * Resolves to the record, or to a receipt with no `data` when the caller may not read
+     * what it wrote (`isReadable` tells them apart). The same holds for `update` and `patch`.
      */
     create: async (
       appId: AppId,
@@ -46,7 +51,7 @@ export function createRecords(config: MoziaConfig) {
       data: { [key: string]: unknown },
       options: RecordWriteOptions = {},
     ) =>
-      request<{ data: MoziaRecord }>(
+      normalizeRecordResponse(await request<{ data: RecordWriteResult }>(
         config,
         appPath(appId, `/collections/${idSegment(collectionId, 'collectionId')}/records`),
         {
@@ -55,7 +60,7 @@ export function createRecords(config: MoziaConfig) {
             options.acl ? { data, acl: options.acl } : { data },
           ),
         },
-      ),
+      )),
     /** Update a record. Only the record's creator may pass `options.acl`. */
     update: async (
       appId: AppId,
@@ -64,7 +69,7 @@ export function createRecords(config: MoziaConfig) {
       data: { [key: string]: unknown },
       options: RecordWriteOptions = {},
     ) =>
-      request<{ data: MoziaRecord }>(
+      normalizeRecordResponse(await request<{ data: RecordWriteResult }>(
         config,
         appPath(appId, `/collections/${idSegment(collectionId, 'collectionId')}/records/${idSegment(recordId, 'recordId')}`),
         {
@@ -73,7 +78,7 @@ export function createRecords(config: MoziaConfig) {
             options.acl ? { data, acl: options.acl } : { data },
           ),
         },
-      ),
+      )),
     /**
      * Partial update (PATCH) — merge only the provided fields.
      * Resolves to the same server-side handler as `update`, so only the record's
@@ -86,7 +91,7 @@ export function createRecords(config: MoziaConfig) {
       data: { [key: string]: unknown },
       options: RecordWriteOptions = {},
     ) =>
-      request<{ data: MoziaRecord }>(
+      normalizeRecordResponse(await request<{ data: RecordWriteResult }>(
         config,
         appPath(appId, `/collections/${idSegment(collectionId, 'collectionId')}/records/${idSegment(recordId, 'recordId')}`),
         {
@@ -95,7 +100,7 @@ export function createRecords(config: MoziaConfig) {
             options.acl ? { data, acl: options.acl } : { data },
           ),
         },
-      ),
+      )),
     delete: async (appId: AppId, collectionId: number, recordId: number) =>
       request<DeleteResponse>(
         config,

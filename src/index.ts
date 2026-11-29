@@ -6,7 +6,7 @@
  *
  * @example
  * ```ts
- * import { Mozia } from '@mozia/js';
+ * import { Mozia, isReadable } from '@mozia/js';
  *
  * const mozia = new Mozia({
  *   serverURL: 'https://your-mozia-server.com',
@@ -20,8 +20,9 @@
  * // Records
  * const records = await client.records.query(appId, collectionId, { limit: 10 });
  *
- * // Create record
- * await client.records.create(appId, collectionId, { title: 'Hello' });
+ * // Create record (a caller that may not read it back gets a receipt with no data)
+ * const { data: created } = await client.records.create(appId, collectionId, { title: 'Hello' });
+ * if (isReadable(created)) console.log(created.data.title);
  * ```
  */
 
@@ -34,6 +35,7 @@ import * as livequery from "./livequery.js";
 import type { LiveQueryConfig } from "./livequery.js";
 
 export { MoziaError, appPath } from "./client.js";
+export { isReadable } from "./record-shape.js";
 export type { AuthResponse, AuthUser, MeResponse } from "./auth.js";
 export type { MoziaConfig } from "./client.js";
 export type {
@@ -53,12 +55,14 @@ export type {
   Installation,
   LoginParams,
   MoziaRecord as Record,
+  MoziaRecordReceipt,
   PaginatedResponse,
   PushPayload,
   QueryParams,
   RecordAcl,
   RecordFieldAccess,
   RecordWriteOptions,
+  RecordWriteResult,
   SignupParams,
 } from "./types.js";
 

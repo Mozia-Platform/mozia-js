@@ -115,6 +115,31 @@ test('server events map to onEnter, onUpdate and onLeave', async () => {
   await unsubscribe();
 });
 
+// Core 1.1.2 (SDK-0 contract T13): realtime carries the read-filtered stored shape, so a
+// record whose fields are all hidden, or whose keys are 0..n-1, arrives with list data.
+test('list-shaped realtime data reaches the callbacks as an object', async () => {
+  server();
+  const seen = [];
+  const unsubscribe = await client().livequery.subscribe(APP, 'notes', {}, {
+    onEnter: (r) => seen.push(['enter', r.id, r.data]),
+    onUpdate: (r) => seen.push(['update', r.id, r.data]),
+    onLeave: (r) => seen.push(['leave', r.id, r.data]),
+  });
+  const ch = FakePusher.last.channels[CHANNEL];
+  const event = (type, record) => ({ subscription_id: 'sub_1', type, collection_id: 2, record, timestamp: 't' });
+  ch.emit('record.created', event('record.created', { id: 4, data: [], created_at: 't', updated_at: 't' }));
+  ch.emit('record.updated', event('record.updated', { id: 4, data: ['a', 'b'], created_at: 't', updated_at: 't' }));
+  ch.emit('record.updated', event('record.updated', { id: 4, data: { tags: [] }, created_at: 't', updated_at: 't' }));
+  ch.emit('record.removed', event('record.removed', { id: 4 }));
+  assert.deepEqual(seen, [
+    ['enter', 4, {}],
+    ['update', 4, { 0: 'a', 1: 'b' }],
+    ['update', 4, { tags: [] }],
+    ['leave', 4, {}],
+  ]);
+  await unsubscribe();
+});
+
 test('onReady fires when the channel is joined, and again when it is re-joined after an outage', async () => {
   server();
   let ready = 0;

@@ -4,6 +4,32 @@ All notable changes to `@mozia/js` are documented here. This project uses
 [semantic versioning](https://semver.org/), with the pre-1.0 convention that a breaking change
 bumps the **minor** version.
 
+## [Unreleased] — proposed 0.4.0
+
+For Mozia Core 1.1.2. Not published. Source-level change, pending runtime qualification
+(`npm run typecheck`, `npm test` and the live suite against Core v1.1.2 in CI). Dependents must
+move explicitly: `^0.3.0` does **not** match `0.4.0`.
+
+### Breaking
+
+- **`records.create`, `update` and `patch` resolve to `Record | MoziaRecordReceipt`.**
+  Core 1.1.2 returns the written record only to a caller that may read it; anyone else gets a
+  receipt `{id, app_id, collection_id, readable: false, created_at, updated_at}` with no `data`.
+  Before this release the type promised `data`, so `res.data.data.x` compiled and threw at
+  runtime. Narrow with the new `isReadable()` guard (or `readable === false`) before reading
+  `.data`. `id`, `app_id`, `collection_id` and the timestamps need no narrowing.
+- **List-shaped `data` is converted to an object.** Core sends a map keyed exactly `0..n-1`, and a
+  record whose every field is hidden, as a JSON list. `data` (records from `get`, `query`, writes
+  and realtime callbacks), the top-level `included` map and each included entry's `data`, and the
+  ACL's maps now arrive as objects: `[]` becomes `{}`, `["a","b"]` becomes `{"0":"a","1":"b"}`.
+  Code that checked `Array.isArray(record.data)` must read the keys instead. Nested values are
+  untouched.
+
+### Added
+
+- `isReadable(record)` type guard, and the `MoziaRecordReceipt` and `RecordWriteResult` types.
+- `LiveQueryEventPayload.record.data` is typed as the wire value (`object | list`).
+
 ## [0.3.0] — 2026-11-25
 
 Published to npm. `0.2.0` was already on npm with different contents, so this work ships as

@@ -37,10 +37,19 @@ export interface MoziaRecord {
   /** Always present on REST responses; absent on records built from realtime events. */
   app_id?: number;
   collection_id: number;
-  /** The record's fields, minus any `field_access.hidden_fields` hidden from the caller. */
+  /**
+   * The record's fields, minus any `field_access.hidden_fields` hidden from the caller.
+   *
+   * Always an object. Core sends a map whose keys are exactly `0..n-1` -- or one left empty
+   * because every field is hidden -- as a JSON list; the SDK turns `[]` into `{}` and a
+   * non-empty list into a map keyed `"0"`, `"1"`, … so no value is lost. Values nested
+   * inside are passed through as sent, so a nested `{}` arrives as `[]`.
+   */
   data: Record<string, unknown>;
   /** Present when the request asked for relations with `?include=`. */
   included?: Record<string, unknown>;
+  /** Never sent on a readable record; see `MoziaRecordReceipt` and `isReadable`. */
+  readable?: undefined;
   /**
    * The record's ACL. Returned only to principals that may change it — for an app user,
    * the record's creator — and omitted for everyone else.
@@ -53,6 +62,24 @@ export interface MoziaRecord {
   created_at: string;
   updated_at: string;
 }
+
+/**
+ * What a create or update returns when the caller may write the record but not read the
+ * result (Core 1.1.2): a write-only collaborator, a write-only inbox collection, or a key
+ * without `records.read`. The write landed; its fields, ACL and owner are withheld. Keep
+ * what you sent, or read the record with a principal that may.
+ */
+export interface MoziaRecordReceipt {
+  id: number;
+  app_id: number;
+  collection_id: number;
+  readable: false;
+  created_at: string;
+  updated_at: string;
+}
+
+/** The body of `records.create`, `update` and `patch`. Narrow it with `isReadable`. */
+export type RecordWriteResult = MoziaRecord | MoziaRecordReceipt;
 
 /**
  * File metadata as the API returns it.

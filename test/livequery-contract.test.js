@@ -140,6 +140,21 @@ test('list-shaped realtime data reaches the callbacks as an object', async () =>
   await unsubscribe();
 });
 
+// SDK-0 contract T18: Core's timestamp columns are nullable (rows imported outside the API).
+test('null realtime timestamps reach the callbacks as the empty string', async () => {
+  server();
+  const seen = [];
+  const unsubscribe = await client().livequery.subscribe(APP, 'notes', {}, {
+    onEnter: (r) => seen.push([r.id, r.created_at, r.updated_at]),
+  });
+  FakePusher.last.channels[CHANNEL].emit('record.created', {
+    subscription_id: 'sub_1', type: 'record.created', collection_id: 2,
+    record: { id: 4, data: { label: 'a' }, created_at: null, updated_at: null }, timestamp: 't',
+  });
+  assert.deepEqual(seen, [[4, '', '']]);
+  await unsubscribe();
+});
+
 test('onReady fires when the channel is joined, and again when it is re-joined after an outage', async () => {
   server();
   let ready = 0;

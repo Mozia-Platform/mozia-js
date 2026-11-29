@@ -59,7 +59,9 @@ export interface MoziaRecord {
   is_owner?: boolean;
   /** The creating app user's id; returned only where `acl` is. */
   created_by?: number | null;
+  /** ISO-8601. `''` when Core has none: a row imported or restored outside the API, or a realtime event without it. */
   created_at: string;
+  /** ISO-8601. `''` when Core has none, as for `created_at`. */
   updated_at: string;
 }
 

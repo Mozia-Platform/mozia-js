@@ -128,6 +128,20 @@ test('a write that returns a readable record with list data is normalised too', 
   assert.deepEqual(res.data.data, { 0: 'a' });
 });
 
+// --- T18: a null timestamp (row imported or restored outside the API) -------------------
+
+test('null timestamps decode as the empty string on show and on a list page', async () => {
+  respond({ body: { success: true, data: record({ a: 1 }, { created_at: null, updated_at: null }) } });
+  const one = (await client().records.get(APP, 3, 42)).data;
+  assert.equal(one.created_at, '');
+  assert.equal(one.updated_at, '');
+  assert.deepEqual(one.data, { a: 1 });
+
+  respond({ body: { success: true, data: [record({}, { created_at: null }), { ...record({}), id: 43 }], meta: { limit: 2, skip: 0 } } });
+  const page = (await client().records.query(APP, 3)).data;
+  assert.deepEqual(page.map((r) => [r.id, r.created_at, r.updated_at]), [[42, '', T], [43, T, T]]);
+});
+
 // --- T10: acl -----------------------------------------------------------------------------
 
 test('acl [] becomes {}, acl null stays null, an absent acl stays absent', async () => {

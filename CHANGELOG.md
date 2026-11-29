@@ -30,6 +30,12 @@ move explicitly: `^0.3.0` does **not** match `0.4.0`.
 - `isReadable(record)` type guard, and the `MoziaRecordReceipt` and `RecordWriteResult` types.
 - `LiveQueryEventPayload.record.data` is typed as the wire value (`object | list`).
 
+### Fixed
+
+- A `null` `created_at`/`updated_at` (a row imported or restored outside the API; Core's columns
+  are nullable) now arrives as `''` on REST records and receipts, matching what realtime records
+  already did, instead of `null` behind a `string` type.
+
 ## [0.3.0] — 2026-11-25
 
 Published to npm. `0.2.0` was already on npm with different contents, so this work ships as

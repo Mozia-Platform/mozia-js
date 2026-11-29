@@ -82,10 +82,20 @@ function normalizeIncluded(value: unknown): unknown {
   return included;
 }
 
-/** One record or receipt from a REST body. A receipt is returned as sent: nothing is invented for it. */
+/**
+ * The timestamps are typed as strings. Core writes always set them, but a row imported or
+ * restored outside the API can carry null, so null becomes '' -- the value realtime records
+ * already use when a timestamp is missing.
+ */
+function withTimestamps(value: Record<string, unknown>): Record<string, unknown> {
+  return { ...value, created_at: value.created_at ?? '', updated_at: value.updated_at ?? '' };
+}
+
+/** One record or receipt from a REST body. A receipt keeps its fields: no `data` is invented for it. */
 export function normalizeRecord<T>(value: T): T {
-  if (!isPlainObject(value) || value.readable === false) return value;
-  const record: Record<string, unknown> = { ...value, data: asObject(value.data) };
+  if (!isPlainObject(value)) return value;
+  if (value.readable === false) return withTimestamps(value) as T;
+  const record: Record<string, unknown> = { ...withTimestamps(value), data: asObject(value.data) };
   if ('acl' in value) record.acl = normalizeAcl(value.acl);
   if ('included' in value) record.included = normalizeIncluded(value.included);
   return record as T;

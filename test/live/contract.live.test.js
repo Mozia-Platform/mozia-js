@@ -105,10 +105,21 @@ if (!BASE) {
     );
   });
 
-  test('a file ACL naming a user of another app is refused with 422', async () => {
+  // Core 1.1.2 (R4/A4, UploadFileRequest::aclToStore): an app-user uploader gets no existence
+  // oracle. An ACL id that is not a user of this app is dropped and the upload answers 201,
+  // exactly as for a real user; only server keys still get 422 for it.
+  test('an app user naming a user of another app in a file ACL gets 201, not an existence answer', async () => {
+    const up = await owner.client.files.upload(env.appId, new Blob(['x']), 'x.txt', { acl: { read: { app_users: [999999999] } } });
+    assert.equal(typeof up.data.id, 'number');
+    assert.equal('acl' in up.data, false, 'the file resource never carries the ACL');
+    await owner.client.files.delete(env.appId, up.data.id);
+  });
+
+  test('a server key naming a user of another app in a file ACL is refused with 422', async () => {
+    const server = new Mozia({ serverURL: BASE, appKey: env.restKey });
     await assert.rejects(
-      () => owner.client.files.upload(env.appId, new Blob(['x']), 'x.txt', { acl: { read: { app_users: [999999999] } } }),
-      (e) => e.status === 422 && e.code === 'VALIDATION_ERROR',
+      () => server.files.upload(env.appId, new Blob(['x']), 'x.txt', { acl: { read: { app_users: [999999999] } } }),
+      (e) => e instanceof MoziaError && e.status === 422 && e.code === 'VALIDATION_ERROR',
     );
   });
 

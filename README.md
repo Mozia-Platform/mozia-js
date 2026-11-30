@@ -121,6 +121,20 @@ const { data: one } = await client.records.get(appId, postsCollectionId, created
 await client.records.delete(appId, postsCollectionId, created.id);
 ```
 
+## Search
+
+Full-text search across the records the caller may read (`GET /search`). It returns a
+paginated page in the same shape as `query`; hidden fields never contribute a match.
+
+```ts
+const { data: hits, meta } = await client.records.search(appId, {
+  q: 'launch',
+  limit: 20,            // 1–100, default 20
+  skip: 0,
+  collectionId: postsCollectionId, // optional: restrict to one collection
+});
+```
+
 `records.query` accepts:
 
 - `where`, with `$or`, `$and` and nested fields such as `author.name`;

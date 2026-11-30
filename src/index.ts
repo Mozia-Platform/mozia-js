@@ -59,6 +59,7 @@ export type {
   PaginatedResponse,
   PushPayload,
   QueryParams,
+  SearchParams,
   RecordAcl,
   RecordFieldAccess,
   RecordWriteOptions,

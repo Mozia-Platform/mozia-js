@@ -9,6 +9,7 @@ import type {
   QueryParams,
   RecordWriteOptions,
   RecordWriteResult,
+  SearchParams,
 } from './types.js';
 
 export function createRecords(config: MoziaConfig) {
@@ -31,6 +32,23 @@ export function createRecords(config: MoziaConfig) {
       return normalizeRecordPage(await request<PaginatedResponse<MoziaRecord>>(
         config,
         appPath(appId, `/collections/${idSegment(collectionId, 'collectionId')}/records${query ? `?${query}` : ''}`),
+      ));
+    },
+    /**
+     * Full-text search across the caller's readable records (Core `GET /search`). Returns a
+     * paginated page in the same shape as `query`. Hidden fields never contribute a match,
+     * and tenancy is enforced server-side by the app scope.
+     */
+    search: async (appId: AppId, params: SearchParams) => {
+      const qs = new URLSearchParams();
+      qs.append('q', params.q);
+      if (params.limit != null) qs.append('limit', String(params.limit));
+      if (params.skip != null) qs.append('skip', String(params.skip));
+      const collectionId = params.collectionId ?? params.collection_id;
+      if (collectionId != null) qs.append('collection_id', String(collectionId));
+      return normalizeRecordPage(await request<PaginatedResponse<MoziaRecord>>(
+        config,
+        appPath(appId, `/search?${qs.toString()}`),
       ));
     },
     get: async (appId: AppId, collectionId: number, recordId: number) =>

@@ -31,6 +31,20 @@ export interface QueryParams {
   include_total?: boolean;
 }
 
+/** Parameters for full-text search (`GET /apps/{app}/search`). */
+export interface SearchParams {
+  /** The search term (1–200 characters). */
+  q: string;
+  /** Page size, 1–100. Defaults to 20 server-side. */
+  limit?: number;
+  /** Rows to skip for paging. */
+  skip?: number;
+  /** Restrict the search to one collection. */
+  collectionId?: number;
+  /** Backward-compatible snake_case alias. */
+  collection_id?: number;
+}
+
 /** Record from the API (Core `RecordResource`). */
 export interface MoziaRecord {
   id: number;

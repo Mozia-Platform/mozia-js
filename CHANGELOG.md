@@ -4,16 +4,17 @@ All notable changes to `@mozia/js` are documented here. This project uses
 [semantic versioning](https://semver.org/), with the pre-1.0 convention that a breaking change
 bumps the **minor** version.
 
-## [Unreleased] — proposed 0.4.0
+## [0.4.0] — 2026-11-30
 
-For Mozia Core 1.1.2. Not published. Source-level change, pending runtime qualification
-(`npm run typecheck`, `npm test` and the live suite against Core v1.1.2 in CI). Dependents must
-move explicitly: `^0.3.0` does **not** match `0.4.0`.
+For Mozia Core 1.2.0. Minimum compatible Mozia Core: **1.2.0**. Release prepared at the source
+level; runtime qualification (`npm run typecheck`, `npm test` and the live suite against Core
+1.2.0) runs in CI at publish. Dependents must move explicitly: `^0.3.0` does **not** match
+`0.4.0`.
 
 ### Breaking
 
 - **`records.create`, `update` and `patch` resolve to `Record | MoziaRecordReceipt`.**
-  Core 1.1.2 returns the written record only to a caller that may read it; anyone else gets a
+  Core 1.2.0 returns the written record only to a caller that may read it; anyone else gets a
   receipt `{id, app_id, collection_id, readable: false, created_at, updated_at}` with no `data`.
   Before this release the type promised `data`, so `res.data.data.x` compiled and threw at
   runtime. Narrow with the new `isReadable()` guard (or `readable === false`) before reading

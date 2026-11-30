@@ -24,7 +24,7 @@ permissions you grant, uploads files, and subscribes to record changes. It runs 
 
 | | |
 |---|---|
-| **Version** | `0.3.0` on npm |
+| **Version** | `0.4.0` |
 | **Mozia Core** | 1.0.0 or later (Core 1.1.0 adds no client-facing changes) |
 | **Runtimes** | Browsers, React Native, Node 18+ (ESM only) |
 | **Realtime** | Beta: needs a Laravel Reverb server next to Core |
@@ -34,10 +34,10 @@ permissions you grant, uploads files, and subscribes to record changes. It runs 
 **1. Install**
 
 ```bash
-npm install @mozia/js@^0.3.0
+npm install @mozia/js@^0.4.0
 ```
 
-Use 0.3.0 or later: 0.1.0 and 0.2.0 predate the Core 1.0 contract (their signup is refused
+Use 0.4.0 or later: 0.1.0 and 0.2.0 predate the Core 1.0 contract (their signup is refused
 with 422).
 
 **2. Create a client** with your server URL and a **public** client key from the Mozia
@@ -138,7 +138,7 @@ ACL (`{ acl }` as the last argument).
 
 ### A write can return a receipt instead of the record
 
-Since Mozia Core 1.1.2, a create or update returns the record only to a caller that may read it.
+Since Mozia Core 1.2.0, a create or update returns the record only to a caller that may read it.
 A caller that may write but not read (a collaborator named only in `acl.write`, a write-only
 "inbox" collection, a key without `records.read`) gets a receipt:
 `{ id, app_id, collection_id, readable: false, created_at, updated_at }`, with no `data`, `acl`

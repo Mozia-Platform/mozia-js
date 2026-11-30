@@ -26,7 +26,7 @@
 // - field_access: an ambiguous `users` key restricts both id spaces (over-redaction).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Mozia, MoziaError } from '../../dist/index.js';
+import { Mozia, MoziaError, isReadable } from '../../dist/index.js';
 import { provision } from './provision.js';
 
 const BASE = process.env.MOZIA_LIVE_URL;
@@ -178,6 +178,21 @@ if (!BASE) {
     await assert.rejects(() => B.records.query(env.appId, env.collections.dropbox), is(404));
     const row = await server.records.query(env.appId, env.collections.dropbox);
     assert.equal(row.data.some((x) => x.id === r.data.id), false, 'a secret key does not read an ACL-restricted record either');
+  });
+
+  test('a protected write returns a receipt: the creator is not shown what they wrote', async () => {
+    // dropbox lets app users create but never read, so Core 1.1.2 answers the write with a
+    // receipt (readable:false, no data) instead of a record the caller may not see. The SDK
+    // passes it through unchanged; isReadable tells a receipt from a readable record.
+    const r = await A.records.create(env.appId, env.collections.dropbox, { title: 'sealed' },
+      { acl: { read: { app_users: [idA] }, write: { app_users: [idA] } } });
+    assert.equal(isReadable(r.data), false, 'a write the caller cannot read is a receipt');
+    assert.equal(typeof r.data.id, 'number');
+    assert.ok(r.data.id > 0, 'the receipt still carries the new id');
+    assert.equal(r.data.data, undefined, 'a receipt carries no data');
+    // The server key still sees the stored row, so the write really happened.
+    const seen = await server.records.query(env.appId, env.collections.dropbox);
+    assert.ok(seen.data.some((x) => x.id === r.data.id), 'the record was stored despite the receipt');
   });
 
   test('a public key reads only when the collection is open to it AND the record has no read ACL', async () => {

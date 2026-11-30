@@ -138,7 +138,7 @@ ACL (`{ acl }` as the last argument).
 
 ### A write can return a receipt instead of the record
 
-Since Mozia Core 1.2.0, a create or update returns the record only to a caller that may read it.
+Since Mozia Core 1.1.2, a create or update returns the record only to a caller that may read it.
 A caller that may write but not read (a collaborator named only in `acl.write`, a write-only
 "inbox" collection, a key without `records.read`) gets a receipt:
 `{ id, app_id, collection_id, readable: false, created_at, updated_at }`, with no `data`, `acl`

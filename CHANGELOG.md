@@ -6,7 +6,7 @@ bumps the **minor** version.
 
 ## [0.4.0] — 2026-11-30
 
-For Mozia Core 1.2.0. Minimum compatible Mozia Core: **1.2.0**. Release prepared at the source
+For Mozia Core 1.2.0. Minimum compatible Mozia Core: **1.1.2** (qualified against 1.2.0). Release prepared at the source
 level; runtime qualification (`npm run typecheck`, `npm test` and the live suite against Core
 1.2.0) runs in CI at publish. Dependents must move explicitly: `^0.3.0` does **not** match
 `0.4.0`.

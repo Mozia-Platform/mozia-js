@@ -346,10 +346,34 @@ there is deliberately no `delivered` status, and `outcome_unknown` may mean a du
 possible. Provider credential configuration stays a dashboard/administrative function and is not
 exposed through the SDK.
 
-On the client, an app-user's device is still registered through auth: pass `deviceInfo`
-(`deviceName`, `pushType`, `appVersion`, `locale`) to `auth.login` / `auth.signup`, and
-`auth.logout(appId, true)` removes it on sign-out. This path carries no real push token and needs no
-server key.
+### Client device self-management (authenticated app user)
+
+An authenticated app user can manage **their own** device installation directly — no server key,
+no separate backend. These run with the public app key plus the user's session token
+(`withSession`), and Core scopes every call to the caller's own session-bound installation (the
+owner is the session's user; a client can never set `app_user_id` or touch another device):
+
+```ts
+const session = mozia.withSession(sessionToken); // from auth.login / auth.signup
+
+await session.installations.register(appId, {
+  deviceToken: fcmOrApnsToken, // the real token from the device
+  deviceType: 'ios',
+  pushType: 'apns',
+});
+
+await session.installations.updateToken(appId, rotatedToken); // on provider token refresh
+await session.installations.updateMetadata(appId, { appVersion: '3.0.0', locale: 'fr' });
+await session.installations.remove(appId); // e.g. on sign-out
+```
+
+Account switching on a shared device: the new user logs in, gets a session, and re-registers the
+device token; Core reassigns the installation to the authenticated new user. Logout also detaches
+the device — `auth.logout(appId, true)` removes its installation.
+
+The lighter `deviceInfo` path on `auth.login` / `auth.signup` (`deviceName`, `pushType`,
+`appVersion`, `locale`) still records a session installation without a real push token; use the
+`installations` API above to attach and rotate the real token.
 
 ## Requirements
 

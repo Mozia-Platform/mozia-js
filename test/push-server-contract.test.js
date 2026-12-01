@@ -125,10 +125,10 @@ test('push.send never turns empty/invalid targeting into a broadcast', async () 
   assert.equal(calls.length, 0);
 });
 
-test('an explicit { all: true } broadcast sends no targeting fields', async () => {
+test('an explicit { all: true } broadcast sends broadcast:true (never a missing target)', async () => {
   const calls = captureFetch({ json: { success: true, data: { notification_id: 1, status: 'queued', scheduled_at: null, deliveries: 10 } } });
   await server().push.send(1, { title: 'Maintenance', body: 'Tonight', target: { all: true } });
-  assert.deepEqual(calls[0].body, { title: 'Maintenance', body: 'Tonight' });
+  assert.deepEqual(calls[0].body, { title: 'Maintenance', body: 'Tonight', broadcast: true });
 });
 
 test('push.schedule serializes a Date to an absolute ISO instant and requires scheduledAt', async () => {

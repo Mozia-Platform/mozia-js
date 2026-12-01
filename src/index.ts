@@ -29,6 +29,7 @@
 import { createAuth } from "./auth.js";
 import { createFiles } from "./files.js";
 import { createFunctions } from "./functions.js";
+import { createInstallations } from "./installations.js";
 import { createPush } from "./push.js";
 import { createRecords } from "./records.js";
 import * as livequery from "./livequery.js";
@@ -41,6 +42,10 @@ export { PushErrorCode } from "./push-types.js";
 export type { AuthResponse, AuthUser, MeResponse } from "./auth.js";
 export type { MoziaConfig } from "./client.js";
 export type { MoziaServerConfig } from "./server.js";
+export type {
+  SelfInstallationMetadata,
+  SelfInstallationParams,
+} from "./installations.js";
 export type {
   CancelResult,
   DeliveryStatusCounts,
@@ -98,6 +103,8 @@ export class Mozia {
   readonly records: ReturnType<typeof createRecords>;
   readonly files: ReturnType<typeof createFiles>;
   readonly push: ReturnType<typeof createPush>;
+  /** Authenticated app-user device self-management (requires a session via `withSession`). */
+  readonly installations: ReturnType<typeof createInstallations>;
   readonly functions: ReturnType<typeof createFunctions>;
   readonly livequery: {
     subscribe: (
@@ -114,6 +121,7 @@ export class Mozia {
     this.records = createRecords(config);
     this.files = createFiles(config);
     this.push = createPush(config);
+    this.installations = createInstallations(config);
     this.functions = createFunctions(config);
     this.livequery = {
       subscribe: (appId, collection, query, callbacks) =>

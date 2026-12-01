@@ -13,6 +13,14 @@ backward compatible — no existing API changes.
 
 ### Added
 
+- **`Mozia.installations`** — authenticated client device self-management (B2.1): `register`,
+  `updateToken`, `updateMetadata`, `remove`, against Core's `/me/installation` routes. Runs with the
+  public app key + the user's session token (no server key); Core scopes every call to the caller's
+  own session-bound installation, and the client never sends `app_user_id`. Without a session these
+  reject locally with `UNAUTHENTICATED` and send nothing.
+- **Explicit broadcast:** `MoziaServer.push.send` serializes `{ all: true }` as `broadcast: true`
+  (Core no longer treats a missing target as "everyone"; missing/empty/conflicting targets are
+  rejected). `SelfInstallationParams` / `SelfInstallationMetadata` types exported.
 - **`MoziaServer`** — a server-side client for privileged push + installation operations, taking a
   **server key** (sent as `X-Mozia-Api-Key`). Client applications never need it.
   - `installations.register` / `update` / `list` / `remove` (`/api/apps/{app}/installations`).

@@ -119,7 +119,9 @@ function targetBody(target: NotificationTarget): Record<string, unknown> {
       return { channels };
     }
     if ('all' in target && target.all === true) {
-      return {};
+      // Explicit broadcast: Core requires the broadcast flag (it no longer treats a missing target
+      // as "everyone"). Sending no targeting fields would now be rejected.
+      return { broadcast: true };
     }
   }
   throw new MoziaError(

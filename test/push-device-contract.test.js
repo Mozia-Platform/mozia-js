@@ -85,10 +85,13 @@ test('account switch: a new login re-registers the device for the new user', asy
 
 // --- Client/server separation ------------------------------------------------------------
 
-test('the client Mozia exposes no server push send; that lives only on MoziaServer', () => {
+test('the client Mozia exposes self device management but no privileged send', () => {
   const c = client();
   assert.equal(typeof c.push.send, 'function'); // present but CLIENT_UNSUPPORTED
-  assert.equal(c.installations, undefined); // no privileged installation API on the client
+  // Self-service device management IS on the client (session-scoped, no server key)...
+  assert.equal(typeof c.installations.register, 'function');
+  assert.equal(typeof c.installations.updateToken, 'function');
+  // ...but privileged sending is only on MoziaServer.
   const s = new MoziaServer({ serverURL: 'https://mozia.test', apiKey: 'mz_server' });
   assert.equal(typeof s.push.send, 'function');
   assert.equal(typeof s.installations.register, 'function');

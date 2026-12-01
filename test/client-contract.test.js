@@ -65,13 +65,24 @@ test('functions.invoke fails locally with CLIENT_UNSUPPORTED and sends no reques
   assert.equal(fetchCalls, 0);
 });
 
-test('the client bundle (dist/index.js) contains no server-key header string', () => {
+test('the client entry and every chunk it imports contain no server-key header', () => {
   // Package-boundary isolation, restored: MoziaServer now lives on the `@mozia/js/server` entry, so
-  // `dist/index.js` (the client bundle) never includes the server-key header. This static check
-  // complements the behavioural one below; together they assert both that server code is absent from
-  // the client bundle and that a client never sends the header.
-  const clientBundle = readFileSync(new URL('../dist/index.js', import.meta.url), 'utf8');
-  assert.doesNotMatch(clientBundle, /X-Mozia-Api-Key/i);
+  // the client bundle never includes the server-key header. With code-splitting the client entry
+  // re-exports from shared chunks, so we follow index.js's whole import graph (never reaching
+  // server.js) and assert none of those files names the header. Complements the behavioural test.
+  const distDir = new URL('../dist/', import.meta.url);
+  const seen = new Set();
+  const queue = ['index.js'];
+  while (queue.length > 0) {
+    const name = queue.shift();
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const text = readFileSync(new URL(name, distDir), 'utf8');
+    assert.doesNotMatch(text, /X-Mozia-Api-Key/i, `server-key header leaked into client file ${name}`);
+    for (const m of text.matchAll(/from\s*['"]\.\/([\w.-]+\.js)['"]/g)) queue.push(m[1]);
+  }
+  // The client entry must never pull in the server implementation.
+  assert.ok(!seen.has('server.js'), 'client entry (index.js) must not import server.js');
 });
 
 test('a public-key client never SENDS the server-key header; only MoziaServer does', async () => {

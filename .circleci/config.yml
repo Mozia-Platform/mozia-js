@@ -286,9 +286,19 @@ jobs:
             mkdir -p test-results/pack
             npm pack --pack-destination test-results/pack --silent > /dev/null
             tarball=$(ls test-results/pack/*.tgz)
-            tar -tzf "$tarball" | LC_ALL=C sort | tee test-results/pack/contents.txt
+            # Normalise esbuild's content-hashed chunk/dts names (they change per build) so the
+            # "exactly these files" check stays strict but stable. The client entry (index), the
+            # server entry (server), one shared JS chunk and its shared .d.ts are all expected since
+            # MoziaServer moved to the @mozia/js/server entry (code-split shared MoziaError).
+            tar -tzf "$tarball" | LC_ALL=C sort \
+              | sed -E 's#package/dist/chunk-[A-Za-z0-9_-]+\.js#package/dist/chunk-HASH.js#; s#package/dist/([A-Za-z0-9_-]+)-[A-Za-z0-9]{6,}\.d\.ts#package/dist/\1-HASH.d.ts#' \
+              | tee test-results/pack/contents.txt
             printf '%s\n' package/CHANGELOG.md package/LICENSE package/NOTICE package/README.md \
-              package/dist/index.d.ts package/dist/index.js package/package.json \
+              package/dist/chunk-HASH.js \
+              package/dist/index.d.ts package/dist/index.js \
+              package/dist/push-types-HASH.d.ts \
+              package/dist/server.d.ts package/dist/server.js \
+              package/package.json \
               | LC_ALL=C sort > test-results/pack/expected.txt
             diff -u test-results/pack/expected.txt test-results/pack/contents.txt \
               || { echo "the tarball must contain exactly the files above"; exit 1; }

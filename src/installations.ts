@@ -47,9 +47,12 @@ export function createInstallations(config: MoziaConfig) {
 
   return {
     /**
-     * Register (or re-register) the authenticated user's current device. Re-registering the same
-     * token reassigns the device to the caller — this is how account switching binds a shared
-     * device to the new, authenticated user. `POST /me/installation`.
+     * Register (or re-register) the authenticated user's current device. Re-registering a token the
+     * caller already owns refreshes it in place. A token is proof of possession of a device, NOT
+     * ownership of someone else's installation: if the token still belongs to a DIFFERENT, logged-in
+     * user, Core answers 409 `INSTALLATION_OWNERSHIP_CONFLICT` and the device is not transferred.
+     * Account switching on a shared device therefore works by the prior user logging out (which
+     * detaches/removes the installation) first, then the new user registering. `POST /me/installation`.
      */
     register: (appId: AppId, params: SelfInstallationParams) => {
       if (!config.sessionToken) return Promise.reject(sessionError());

@@ -99,12 +99,27 @@ test('withSession attaches the session so installations become usable', async ()
   assert.equal(calls[0].init.headers['X-Mozia-Session-Token'], 'sess-xyz');
 });
 
-test('account switch: a new login + re-register reassigns the device for the new user', async () => {
-  // Core reassigns by possession (same token, new authenticated session); the SDK sends the token
-  // and the new session — it never sends app_user_id.
+test('account switch: after the prior user logs out, re-register binds the device to the new user', async () => {
+  // Account switching works through logout (which detaches/removes the installation) then a fresh
+  // register under the new session. The SDK just sends the token + the new session — never
+  // app_user_id, and never a claim of ownership. Core decides whether the token is claimable.
   const calls = captureFetch({ status: 201 });
   const mozia = new Mozia({ serverURL: 'https://mozia.test', appKey: 'mz_js_public' });
   await mozia.withSession('session-user-b').installations.register(1, { deviceToken: 'shared', deviceType: 'ios' });
   assert.equal(calls[0].init.headers['X-Mozia-Session-Token'], 'session-user-b');
   assert.equal(calls[0].body.app_user_id, undefined); // ownership never asserted by the client
+});
+
+test('a token owned by another live user surfaces Core 409 INSTALLATION_OWNERSHIP_CONFLICT', async () => {
+  // Possession is not ownership: if the token still belongs to a different, logged-in user, Core
+  // refuses the transfer and the SDK surfaces that typed conflict (it never silently "succeeds").
+  captureFetch({
+    ok: false,
+    status: 409,
+    json: { success: false, message: 'already registered to another user', code: 'INSTALLATION_OWNERSHIP_CONFLICT' },
+  });
+  await assert.rejects(
+    () => authed().installations.register(1, { deviceToken: 'someone-elses-token', deviceType: 'ios' }),
+    (e) => e instanceof MoziaError && e.status === 409 && e.code === 'INSTALLATION_OWNERSHIP_CONFLICT',
+  );
 });

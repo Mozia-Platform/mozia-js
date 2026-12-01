@@ -133,14 +133,30 @@ export interface AppUser {
 
 /** Auth signup payload. */
 /**
- * Optional device metadata recorded against the session. The server also records an
- * installation keyed by `deviceName`; it is not a push registration and carries no push
- * token. Only these three fields are accepted by the server.
+ * Optional device metadata recorded against the session at login/signup.
+ *
+ * Core also records an installation for the session, keyed by `deviceName` (the installation's
+ * device identity — NOT a real FCM/APNs push token). It additionally stores `pushType`,
+ * `appVersion` and `locale` on that installation when provided, so a client can associate its
+ * platform with the session without ever holding a server key.
+ *
+ * Registering a REAL push token is a privileged server-side operation (see `MoziaServer`): Core's
+ * installation write endpoint is not authorized for public/client keys. This path is only the
+ * client-safe device-identity registration.
+ *
+ * All fields are optional and additive; older clients that send only the original three
+ * (`deviceName`, `os`, `browser`) are unaffected.
  */
 export interface DeviceInfo {
   deviceName?: string;
   os?: string;
   browser?: string;
+  /** Which push provider this device would receive through, recorded on the installation. */
+  pushType?: 'fcm' | 'apns';
+  /** The app version, recorded on the installation (max 50 chars server-side). */
+  appVersion?: string;
+  /** The device locale, recorded on the installation (max 10 chars server-side). */
+  locale?: string;
 }
 
 /**

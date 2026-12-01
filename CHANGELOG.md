@@ -4,6 +4,36 @@ All notable changes to `@mozia/js` are documented here. This project uses
 [semantic versioning](https://semver.org/), with the pre-1.0 convention that a breaking change
 bumps the **minor** version.
 
+## [Unreleased]
+
+Preview of the push integration for the upcoming **Core 1.3.0**. Not released; the published
+`@mozia/js` 0.4.0 is unchanged, and these APIs fail clearly against a Core that predates push
+(`PUSH_UNAVAILABLE`, or `FORBIDDEN`/404 where a route or capability is absent). Additive and
+backward compatible — no existing API changes.
+
+### Added
+
+- **`MoziaServer`** — a server-side client for privileged push + installation operations, taking a
+  **server key** (sent as `X-Mozia-Api-Key`). Client applications never need it.
+  - `installations.register` / `update` / `list` / `remove` (`/api/apps/{app}/installations`).
+  - `push.send` / `schedule` / `listNotifications` / `getNotification` / `cancel` / `retry`
+    (`/api/apps/{app}/push/send` and `/push/notifications*`).
+  - Explicit targeting only: empty/invalid targeting is refused locally and never becomes a
+    broadcast; a broadcast must be stated as `{ all: true }`. Caller-provided `idempotencyKey` is
+    supported; a reused key with a changed request surfaces `PUSH_IDEMPOTENCY_CONFLICT` (409).
+- **Canonical push types** aligned with Core: `PushInstallation`, `InstallationRegistration`,
+  `NotificationTarget`, `SendNotificationParams`, `NotificationSendResult`, `NotificationSummary`,
+  `NotificationDetail`, `DeliveryStatusCounts`, `PushDeliveryStatus` (with Core's exact meanings;
+  `provider_accepted` is not `delivered`), and the `PushErrorCode` map.
+- **`DeviceInfo`** gains optional `pushType`, `appVersion` and `locale`, recorded on the session's
+  installation at `auth.login` / `auth.signup`. The original fields are unchanged.
+
+### Unchanged
+
+- Client `Mozia.push.send` / `push.register` still reject locally with `CLIENT_UNSUPPORTED` and send
+  no request — they are **not** turned into privileged network calls. Provider credential
+  configuration remains a dashboard/administrative function and is not exposed through the SDK.
+
 ## [0.4.0] — 2026-11-30
 
 For Mozia Core 1.2.0. Minimum compatible Mozia Core: **1.1.2** (qualified against 1.2.0). Release prepared at the source

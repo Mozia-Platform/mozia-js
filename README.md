@@ -296,11 +296,60 @@ itself**; whether a write may be repeated is your call.
 
 ## Not available from a client
 
-Push, device installations and Cloud Functions need a server key, and Core 1.x doesn't offer
-them to clients: push answers 501 and Cloud Code 503 even to a server key. `push.send`,
-`push.register` and `functions.invoke` remain for source compatibility but are **deprecated**.
-They reject at once with `CLIENT_UNSUPPORTED` and send nothing. Call those routes from your own
-server, never by shipping a server key.
+Push, device installations and Cloud Functions need a server key, which a client application must
+never hold. On the client `Mozia`, `push.send`, `push.register` and `functions.invoke` remain for
+source compatibility but are **deprecated**: they reject at once with `CLIENT_UNSUPPORTED` and send
+nothing. Call those routes from your own server, never by shipping a server key.
+
+## Server-side push (upcoming Core 1.3.0 — not yet released)
+
+> Preview of the integration for the upcoming **Core 1.3.0**. Push is **not available** in the
+> currently published Core or in `@mozia/js` 0.4.0; against an older Core these calls fail clearly
+> (`PUSH_UNAVAILABLE`, or `FORBIDDEN`/404 where the route or capability is absent). Documented here
+> so server code can be written ahead of the release.
+
+Push sending and installation management are server-side: Core authorizes them only for a **server
+key** (`rest_api_key` / `master_key`), never a public key. Use `MoziaServer` from your own backend —
+never in a browser, mobile or desktop bundle.
+
+```ts
+import { MoziaServer } from '@mozia/js';
+
+const server = new MoziaServer({
+  serverURL: process.env.MOZIA_URL,
+  apiKey: process.env.MOZIA_SERVER_KEY, // a server key; keep it off the client
+});
+
+// Register a device's real push token (upserts by token; call again to update it).
+await server.installations.register(appId, {
+  deviceToken: fcmOrApnsToken,
+  deviceType: 'android',
+  pushType: 'fcm',
+  appUserId: 42,
+});
+
+// Send to an explicit target. There is no implicit broadcast — state { all: true } for one.
+const { data } = await server.push.send(appId, {
+  title: 'Order shipped',
+  body: 'Your order is on its way.',
+  target: { appUserIds: [42] },
+  idempotencyKey: 'order-5571-shipped', // a safe replay; a changed request reuses → 409
+});
+
+// data.status is 'queued' (or 'scheduled'). Track delivery in history:
+const detail = await server.push.getNotification(appId, data.notification_id);
+// detail.data.delivery_status_counts, e.g. { provider_accepted: 2, failed: 1 }
+```
+
+`provider_accepted` means the **provider** accepted the message, not that the device received it —
+there is deliberately no `delivered` status, and `outcome_unknown` may mean a duplicate was
+possible. Provider credential configuration stays a dashboard/administrative function and is not
+exposed through the SDK.
+
+On the client, an app-user's device is still registered through auth: pass `deviceInfo`
+(`deviceName`, `pushType`, `appVersion`, `locale`) to `auth.login` / `auth.signup`, and
+`auth.logout(appId, true)` removes it on sign-out. This path carries no real push token and needs no
+server key.
 
 ## Requirements
 

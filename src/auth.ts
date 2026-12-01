@@ -38,6 +38,10 @@ function deviceInfoBody(deviceInfo?: DeviceInfo): Record<string, unknown> | unde
   if (deviceInfo.deviceName !== undefined) body.device_name = deviceInfo.deviceName;
   if (deviceInfo.os !== undefined) body.os = deviceInfo.os;
   if (deviceInfo.browser !== undefined) body.browser = deviceInfo.browser;
+  // Additive push-related fields recorded on the session's installation (Core 1.3.0).
+  if (deviceInfo.pushType !== undefined) body.push_type = deviceInfo.pushType;
+  if (deviceInfo.appVersion !== undefined) body.app_version = deviceInfo.appVersion;
+  if (deviceInfo.locale !== undefined) body.locale = deviceInfo.locale;
 
   return Object.keys(body).length > 0 ? body : undefined;
 }

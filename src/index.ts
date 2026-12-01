@@ -36,8 +36,27 @@ import type { LiveQueryConfig } from "./livequery.js";
 
 export { MoziaError, appPath } from "./client.js";
 export { isReadable } from "./record-shape.js";
+export { MoziaServer } from "./server.js";
+export { PushErrorCode } from "./push-types.js";
 export type { AuthResponse, AuthUser, MeResponse } from "./auth.js";
 export type { MoziaConfig } from "./client.js";
+export type { MoziaServerConfig } from "./server.js";
+export type {
+  CancelResult,
+  DeliveryStatusCounts,
+  DeviceType,
+  InstallationRegistration,
+  InstallationUpdate,
+  NotificationDetail,
+  NotificationSendResult,
+  NotificationSummary,
+  NotificationTarget,
+  PushDeliveryStatus,
+  PushInstallation,
+  PushProvider,
+  RetryResult,
+  SendNotificationParams,
+} from "./push-types.js";
 export type {
   LiveQueryCallbacks,
   LiveQueryConfig,

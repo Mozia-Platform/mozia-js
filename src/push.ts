@@ -5,15 +5,21 @@ import type { AppId, PushPayload, Installation } from './types.js';
 /**
  * Not available to client SDKs.
  *
- * In Mozia Core 1.0 sending pushes and registering installations are server-side
- * operations, authenticated only with a server key (or a dashboard session); `push/send`
- * answers 501 `PUSH_UNAVAILABLE` even then. A server key must never be shipped in a
- * client, so both methods reject locally with a `MoziaError` coded `CLIENT_UNSUPPORTED`
- * (status 0) and send no request. They are kept for source compatibility.
+ * Sending push notifications and registering installations (with a real push token) are
+ * server-side operations: Core authorizes them only for a server key (`rest_api_key` /
+ * `master_key`) or a dashboard session, never for a public/client key. A server key must
+ * never be shipped in a client, so both methods here keep rejecting locally with a
+ * `MoziaError` coded `CLIENT_UNSUPPORTED` (status 0) and send no request. This behavior is
+ * unchanged for source compatibility — they are deliberately NOT turned into privileged
+ * network calls.
  *
- * There is no client-side push registration in Core 1.0. Passing `deviceInfo` to
- * `auth.signup` or `auth.login` records an installation for the session, keyed by the
- * device name — it does not carry a push token.
+ * Use these from a server instead:
+ * - Sending + history: `MoziaServer` (see `server.ts`), with a server key.
+ * - Registering a real push token: `MoziaServer.installations.register`.
+ *
+ * Client-safe device registration still happens through auth: passing `deviceInfo` to
+ * `auth.signup` / `auth.login` records an installation for the session (keyed by the device
+ * name, carrying `pushType` / `appVersion` / `locale`) — it does not carry a real push token.
  */
 export function createPush(_config: MoziaConfig) {
   return {

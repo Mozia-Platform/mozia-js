@@ -1,3 +1,10 @@
+// Server-only entry point for `@mozia/js/server`.
+//
+// This module is NOT re-exported from the client entry (`@mozia/js`), so it never enters a browser
+// or React Native bundle by default. It holds the privileged `MoziaServer`, which authenticates
+// with a SERVER key (`X-Mozia-Api-Key`) and must run only on your own backend. Keeping it on a
+// separate entry is a packaging boundary, not a security guarantee: it does not prevent a developer
+// from deliberately importing it into a mobile app, so never ship a server key in a client.
 import {
   appPath,
   errorFromResponse,

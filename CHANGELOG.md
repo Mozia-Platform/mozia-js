@@ -22,7 +22,10 @@ backward compatible — no existing API changes.
   (Core no longer treats a missing target as "everyone"; missing/empty/conflicting targets are
   rejected). `SelfInstallationParams` / `SelfInstallationMetadata` types exported.
 - **`MoziaServer`** — a server-side client for privileged push + installation operations, taking a
-  **server key** (sent as `X-Mozia-Api-Key`). Client applications never need it.
+  **server key** (sent as `X-Mozia-Api-Key`). Client applications never need it. Imported from a
+  dedicated server-only entry point: `import { MoziaServer } from '@mozia/js/server'` (it is NOT
+  exported from `@mozia/js`, so it never enters a client/React Native bundle). Still unreleased, so
+  this import path is being finalized before publication.
   - `installations.register` / `update` / `list` / `remove` (`/api/apps/{app}/installations`).
   - `push.send` / `schedule` / `listNotifications` / `getNotification` / `cancel` / `retry`
     (`/api/apps/{app}/push/send` and `/push/notifications*`).

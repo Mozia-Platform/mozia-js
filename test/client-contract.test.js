@@ -4,7 +4,9 @@
 // error body, and uploads can carry a file ACL. fetch is replaced; nothing talks to a server.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Mozia, MoziaError, MoziaServer } from '../dist/index.js';
+import { readFileSync } from 'node:fs';
+import { Mozia, MoziaError } from '../dist/index.js';
+import { MoziaServer } from '../dist/server.js';
 
 const APP = 7;
 let seen;
@@ -61,6 +63,15 @@ test('functions.invoke fails locally with CLIENT_UNSUPPORTED and sends no reques
     unsupported('Cloud Functions'),
   );
   assert.equal(fetchCalls, 0);
+});
+
+test('the client bundle (dist/index.js) contains no server-key header string', () => {
+  // Package-boundary isolation, restored: MoziaServer now lives on the `@mozia/js/server` entry, so
+  // `dist/index.js` (the client bundle) never includes the server-key header. This static check
+  // complements the behavioural one below; together they assert both that server code is absent from
+  // the client bundle and that a client never sends the header.
+  const clientBundle = readFileSync(new URL('../dist/index.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(clientBundle, /X-Mozia-Api-Key/i);
 });
 
 test('a public-key client never SENDS the server-key header; only MoziaServer does', async () => {

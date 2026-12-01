@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Mozia, MoziaServer, MoziaError } from '../dist/index.js';
+import { Mozia, MoziaError } from '../dist/index.js';
+import { MoziaServer } from '../dist/server.js';
 
 /**
  * Phase B2 — server-side push + installation contract.

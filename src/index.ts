@@ -37,11 +37,13 @@ import type { LiveQueryConfig } from "./livequery.js";
 
 export { MoziaError, appPath } from "./client.js";
 export { isReadable } from "./record-shape.js";
-export { MoziaServer } from "./server.js";
+// MoziaServer is privileged, server-only code. It is NOT exported from the client entry point so it
+// never enters a browser/React Native bundle; import it from `@mozia/js/server` instead. (An entry
+// point is a boundary, not a safety net — it does not stop a developer from putting a server key in
+// a mobile app; it just keeps server code out of the client bundle by default.)
 export { PushErrorCode } from "./push-types.js";
 export type { AuthResponse, AuthUser, MeResponse } from "./auth.js";
 export type { MoziaConfig } from "./client.js";
-export type { MoziaServerConfig } from "./server.js";
 export type {
   SelfInstallationMetadata,
   SelfInstallationParams,

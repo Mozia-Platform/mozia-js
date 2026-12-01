@@ -312,8 +312,12 @@ Push sending and installation management are server-side: Core authorizes them o
 key** (`rest_api_key` / `master_key`), never a public key. Use `MoziaServer` from your own backend —
 never in a browser, mobile or desktop bundle.
 
+`MoziaServer` is imported from the dedicated server-only entry point, so it never ends up in a
+browser or React Native bundle. Keeping it out of the client bundle is a packaging boundary, not a
+safety net — it does not stop you from putting a server key in a mobile app, so never do that.
+
 ```ts
-import { MoziaServer } from '@mozia/js';
+import { MoziaServer } from '@mozia/js/server'; // server-only; never import this in a client/mobile app
 
 const server = new MoziaServer({
   serverURL: process.env.MOZIA_URL,

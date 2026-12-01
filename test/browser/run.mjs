@@ -183,10 +183,23 @@ const pages = http.createServer(async (req, res) => {
     resolveResults();
     return;
   }
+  // The published package is code-split: dist/index.js imports a shared chunk. Serve any
+  // dist/*.js the client entry pulls in (basename only — no path traversal), as a real host would.
+  if (url.pathname.startsWith('/sdk/') && url.pathname.endsWith('.js')) {
+    const name = url.pathname.slice('/sdk/'.length);
+    if (/^[\w.-]+\.js$/.test(name)) {
+      try {
+        const body = await readFile(join(root, 'dist', name));
+        return res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' }).end(body);
+      } catch {
+        return res.writeHead(404).end();
+      }
+    }
+    return res.writeHead(404).end();
+  }
   const files = {
     '/': [join(here, 'index.html'), 'text/html; charset=utf-8'],
     '/smoke.js': [join(here, 'smoke.js'), 'text/javascript'],
-    '/sdk/index.js': [join(root, 'dist', 'index.js'), 'text/javascript'],
   };
   const f = files[url.pathname];
   if (!f) return res.writeHead(404).end();

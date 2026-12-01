@@ -215,15 +215,21 @@ function createServerInstallations(config: MoziaServerConfig) {
 /** Server-side push sending + history (requires the `push.send` capability). */
 function createServerPush(config: MoziaServerConfig) {
   return {
-    /** Send a notification immediately (or at `scheduledAt`, if set). `POST /push/send`. */
-    send: (appId: AppId, params: SendNotificationParams) =>
+    /**
+     * Send a notification immediately (or at `scheduledAt`, if set). `POST /push/send`.
+     *
+     * `async` so that local argument validation (title/body/targeting via {@link sendBody}) surfaces
+     * as a REJECTED promise rather than a synchronous throw — the method always returns a promise,
+     * matching the rest of the SDK, so callers can rely on `.catch`/`await`.
+     */
+    send: async (appId: AppId, params: SendNotificationParams) =>
       serverRequest<Envelope<NotificationSendResult>>(config, appPath(appId, '/push/send'), {
         method: 'POST',
         body: sendBody(params),
       }),
 
     /** Schedule a notification for a future time. Requires `scheduledAt`. `POST /push/send`. */
-    schedule: (
+    schedule: async (
       appId: AppId,
       params: SendNotificationParams & { scheduledAt: string | Date },
     ) => {

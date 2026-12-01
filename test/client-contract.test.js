@@ -4,8 +4,7 @@
 // error body, and uploads can carry a file ACL. fetch is replaced; nothing talks to a server.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { Mozia, MoziaError } from '../dist/index.js';
+import { Mozia, MoziaError, MoziaServer } from '../dist/index.js';
 
 const APP = 7;
 let seen;
@@ -64,9 +63,27 @@ test('functions.invoke fails locally with CLIENT_UNSUPPORTED and sends no reques
   assert.equal(fetchCalls, 0);
 });
 
-test('the shipped bundle never names the server-key header', () => {
-  const bundle = readFileSync(new URL('../dist/index.js', import.meta.url), 'utf8');
-  assert.doesNotMatch(bundle, /X-Mozia-Api-Key/i);
+test('a public-key client never SENDS the server-key header; only MoziaServer does', async () => {
+  // Previously this grepped the bundle for `X-Mozia-Api-Key`. That assumed a client-only package;
+  // the SDK now also ships MoziaServer (the server-side entry point), which deliberately sends that
+  // header, so the string legitimately appears in the bundle. The real guarantee — a CLIENT never
+  // sends a server key — is asserted behaviourally here, which is stronger than a string match.
+  const hasApiKey = (h) =>
+    Object.keys(h ?? {}).some((k) => k.toLowerCase() === 'x-mozia-api-key');
+
+  // A public-key client request carries the app key (+ session), never the server key.
+  respond();
+  await client().withSession('tok').records.query(APP, 3);
+  assert.equal(fetchCalls, 1);
+  assert.equal(hasApiKey(seen.headers), false);
+  assert.equal(seen.headers['X-Mozia-App-Key'], 'mz_js_key');
+
+  // MoziaServer — never a client — is the one place the server-key header is sent.
+  respond({ body: { success: true, data: [] } });
+  await new MoziaServer({ serverURL: 'https://mozia.test', apiKey: 'mz_rest_server_key' })
+    .push.listNotifications(APP);
+  assert.equal(hasApiKey(seen.headers), true);
+  assert.equal(seen.headers['X-Mozia-Api-Key'], 'mz_rest_server_key');
 });
 
 // --- D3: error normalisation never crashes ----------------------------------------------

@@ -4,6 +4,11 @@
 
 - Push notifications: session-scoped installation self-management (`me/installation` register/updateToken/updateMetadata/remove), masked token suffixes, and the `@mozia/js/server` server-key send path. Qualified against Core 1.3.0 (863299b).
 
+> **Push notifications ship as BETA / experimental.** Real-device APNs/FCM delivery has not been
+> independently verified. `provider_accepted` means the provider accepted the request, not that the
+> device received the notification; duplicate delivery is possible and there is no exactly-once
+> guarantee. Push is not production-stable in this release.
+
 
 All notable changes to `@mozia/js` are documented here. This project uses
 [semantic versioning](https://semver.org/), with the pre-1.0 convention that a breaking change

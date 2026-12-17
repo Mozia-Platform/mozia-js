@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.7.0
+
+For the upcoming **Mozia Core 1.5.0** (unreleased). Additive and backward compatible — no existing
+API changes; `^0.6.0` does **not** match `0.7.0`.
+
+### Added
+
+- **`MoziaServer.lifecycleHooks`** — server-only lifecycle-hook management on the privileged
+  server-key transport (`X-Mozia-Api-Key`), requiring the `lifecycle_hooks.read` capability for reads
+  and `lifecycle_hooks.manage` for writes. Exposed **only** from `@mozia/js/server`; it is NOT
+  exported from `@mozia/js` and never enters a client / React Native bundle (verified by the server/
+  client boundary test). Operations mirror `client.webhooks.*`:
+  `list`, `create`, `get`, `update`, `delete`, `activate`, `deactivate`, `rotateSecret`,
+  `executions`, `test` (`/api/apps/{app}/lifecycle-hooks` …).
+  - The signing secret is returned **exactly once**, by `create` and `rotateSecret`; it is never
+    present in `list` / `get` / `update` responses. `update` has no secret field — changing the URL
+    keeps the same secret.
+  - Hooks carry an `event` (one of the eight lifecycle events), an optional `collection_id` scope
+    (null = all collections in the app), `priority`, `timeout_ms`, `transform_allowed` (before-only),
+    and `active` state. `executions` returns paginated execution history; `test` records a synthetic
+    signed request without writing a record.
+- **Lifecycle-hook types** exported from the server entry: the hook, execution, create/rotate results,
+  and the lifecycle-event union — shared `MoziaError` identity is preserved across entries.
+
+> **Lifecycle Hooks are a server-side (privileged) surface and ship as BETA.** An active before-hook is
+> fail-closed (an unavailable or rejecting hook fails the write); after-delivery is at-least-once with
+> no ordering or exactly-once guarantee. Unreleased: these APIs qualify against Core 1.5.0 in CI at
+> publish.
+
 ## 0.6.0
 
 For the upcoming **Mozia Core 1.4.0** (unreleased). Additive and backward compatible — no existing

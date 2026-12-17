@@ -1,6 +1,6 @@
 {
   "name": "@mozia/js",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Mozia JavaScript/TypeScript SDK for Mozia Core 1.0 (MBaaS)",
   "type": "module",
   "main": "./dist/index.js",

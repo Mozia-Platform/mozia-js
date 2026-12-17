@@ -25,6 +25,14 @@ import type {
   RetryResult,
   SendNotificationParams,
 } from './push-types.js';
+import type {
+  WebhookCreated,
+  WebhookCreateParams,
+  WebhookDelivery,
+  WebhookSecretReveal,
+  WebhookSubscription,
+  WebhookUpdateParams,
+} from './webhook-types.js';
 
 /**
  * Configuration for the server-side Mozia client.
@@ -59,7 +67,7 @@ interface Envelope<T> {
 async function serverRequest<T>(
   config: MoziaServerConfig,
   path: string,
-  options: { method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; body?: string } = {},
+  options: { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: string } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -285,6 +293,193 @@ function createServerPush(config: MoziaServerConfig) {
   };
 }
 
+/** Builds the `?limit=&skip=` query for a list endpoint using append() only (React Native safe). */
+function pageQuery(options: { limit?: number; skip?: number }): string {
+  const query = new URLSearchParams();
+  if (options.limit !== undefined) query.append('limit', String(options.limit));
+  if (options.skip !== undefined) query.append('skip', String(options.skip));
+  const qs = query.toString();
+  return qs ? `?${qs}` : '';
+}
+
+/**
+ * Validates a webhook `events` array locally before it goes on the wire. Core also validates (422),
+ * but an empty/ill-typed array is a caller mistake we refuse without a round-trip. The set of valid
+ * values is still Core's to enforce — we only guarantee a non-empty array of non-empty strings.
+ */
+function eventsBody(events: unknown): string[] {
+  if (!Array.isArray(events) || events.length === 0) {
+    throw new MoziaError('events must be a non-empty array of event types.', 0, 'INVALID_ARGUMENT');
+  }
+  if (events.some((e) => typeof e !== 'string' || e === '')) {
+    throw new MoziaError('each event type must be a non-empty string.', 0, 'INVALID_ARGUMENT');
+  }
+  return events as string[];
+}
+
+/**
+ * Serializes an optional `collectionId` to Core's `collection_id`. `null` is a deliberate value
+ * (app-wide / clear scope) and is sent through; a provided non-null value must be a positive integer.
+ */
+function withCollectionId(body: Record<string, unknown>, collectionId: number | null | undefined): void {
+  if (collectionId === undefined) return;
+  body.collection_id = collectionId === null ? null : Number(idSegment(collectionId, 'collectionId'));
+}
+
+function webhookCreateBody(params: WebhookCreateParams): string {
+  if (!params || typeof params.url !== 'string' || params.url === '') {
+    throw new MoziaError('url is required.', 0, 'INVALID_ARGUMENT');
+  }
+  const body: Record<string, unknown> = {
+    url: params.url,
+    events: eventsBody(params.events),
+  };
+  // name is nullable: send it through when the caller named the key at all (including null).
+  if ('name' in params && params.name !== undefined) body.name = params.name;
+  withCollectionId(body, params.collectionId);
+  return JSON.stringify(body);
+}
+
+function webhookUpdateBody(params: WebhookUpdateParams): string {
+  if (!params || typeof params !== 'object') {
+    throw new MoziaError('update params are required.', 0, 'INVALID_ARGUMENT');
+  }
+  const body: Record<string, unknown> = {};
+  // PATCH is partial: only serialize the fields the caller actually set.
+  if (params.url !== undefined) {
+    if (typeof params.url !== 'string' || params.url === '') {
+      throw new MoziaError('url must be a non-empty string when present.', 0, 'INVALID_ARGUMENT');
+    }
+    body.url = params.url;
+  }
+  if (params.events !== undefined) body.events = eventsBody(params.events);
+  if ('name' in params && params.name !== undefined) body.name = params.name;
+  withCollectionId(body, params.collectionId);
+  if (params.enabled !== undefined) {
+    if (typeof params.enabled !== 'boolean') {
+      throw new MoziaError('enabled must be a boolean when present.', 0, 'INVALID_ARGUMENT');
+    }
+    body.enabled = params.enabled;
+  }
+  if (Object.keys(body).length === 0) {
+    throw new MoziaError('update requires at least one field to change.', 0, 'INVALID_ARGUMENT');
+  }
+  return JSON.stringify(body);
+}
+
+/**
+ * Server-side webhook management (requires the `webhooks.read` capability for reads and
+ * `webhooks.manage` for writes). A public app key or app-user session holds neither and is refused
+ * by Core with 403 before any method runs — so these operations live ONLY on the server entry point.
+ *
+ * Signing-secret discipline: the subscription object never carries the secret. A generated or
+ * rotated secret is returned exactly once, through {@link WebhooksApi.create}/{@link WebhooksApi.rotateSecret},
+ * and is not available on any later read. Do not log or persist it in cleartext.
+ */
+function createServerWebhooks(config: MoziaServerConfig) {
+  const base = (appId: AppId) => appPath(appId, '/webhooks');
+  const one = (appId: AppId, webhookId: number) =>
+    appPath(appId, `/webhooks/${idSegment(webhookId, 'webhookId')}`);
+
+  return {
+    /** List subscriptions (paginated). `GET /api/apps/{app}/webhooks`. */
+    list: (appId: AppId, options: { limit?: number; skip?: number } = {}) =>
+      serverRequest<PaginatedResponse<WebhookSubscription>>(config, `${base(appId)}${pageQuery(options)}`),
+
+    /**
+     * Create a subscription. `POST /api/apps/{app}/webhooks`.
+     *
+     * Returns `data = { subscription, signing_secret }`: the 64-hex signing secret is revealed
+     * EXACTLY ONCE here and can never be read back. Capture it now (rotate to get a fresh one).
+     */
+    create: async (appId: AppId, params: WebhookCreateParams) =>
+      serverRequest<Envelope<WebhookCreated>>(config, base(appId), {
+        method: 'POST',
+        body: webhookCreateBody(params),
+      }),
+
+    /** Inspect one subscription. `GET /api/apps/{app}/webhooks/{webhook}`. */
+    get: (appId: AppId, webhookId: number) =>
+      serverRequest<Envelope<WebhookSubscription>>(config, one(appId, webhookId)),
+
+    /**
+     * Partially update a subscription. `PATCH /api/apps/{app}/webhooks/{webhook}`.
+     * There is no secret field here — changing the URL keeps the same secret; use rotateSecret.
+     */
+    update: async (appId: AppId, webhookId: number, params: WebhookUpdateParams) =>
+      serverRequest<Envelope<WebhookSubscription>>(config, one(appId, webhookId), {
+        method: 'PATCH',
+        body: webhookUpdateBody(params),
+      }),
+
+    /** Enable a subscription. `POST /api/apps/{app}/webhooks/{webhook}/enable` (no body). */
+    enable: (appId: AppId, webhookId: number) =>
+      serverRequest<Envelope<WebhookSubscription>>(config, `${one(appId, webhookId)}/enable`, {
+        method: 'POST',
+      }),
+
+    /** Disable a subscription. `POST /api/apps/{app}/webhooks/{webhook}/disable` (no body). */
+    disable: (appId: AppId, webhookId: number) =>
+      serverRequest<Envelope<WebhookSubscription>>(config, `${one(appId, webhookId)}/disable`, {
+        method: 'POST',
+      }),
+
+    /**
+     * Rotate the signing secret. `POST /api/apps/{app}/webhooks/{webhook}/rotate-secret` (no body).
+     *
+     * Returns `data = { signing_secret, secret_version }`: the new 64-hex secret is revealed EXACTLY
+     * ONCE and `secret_version` increments by 1. The previous secret stops signing new deliveries.
+     */
+    rotateSecret: (appId: AppId, webhookId: number) =>
+      serverRequest<Envelope<WebhookSecretReveal>>(config, `${one(appId, webhookId)}/rotate-secret`, {
+        method: 'POST',
+      }),
+
+    /** Delete (soft) a subscription. `DELETE /api/apps/{app}/webhooks/{webhook}`. */
+    remove: (appId: AppId, webhookId: number) =>
+      serverRequest<{ success: boolean; message: string }>(config, one(appId, webhookId), {
+        method: 'DELETE',
+      }),
+
+    /** List a subscription's deliveries (paginated). `GET .../webhooks/{webhook}/deliveries`. */
+    listDeliveries: (appId: AppId, webhookId: number, options: { limit?: number; skip?: number } = {}) =>
+      serverRequest<PaginatedResponse<WebhookDelivery>>(
+        config,
+        `${one(appId, webhookId)}/deliveries${pageQuery(options)}`,
+      ),
+
+    /** Inspect one delivery. `GET .../webhooks/{webhook}/deliveries/{delivery}`. */
+    getDelivery: (appId: AppId, webhookId: number, deliveryId: number) =>
+      serverRequest<Envelope<WebhookDelivery>>(
+        config,
+        `${one(appId, webhookId)}/deliveries/${idSegment(deliveryId, 'deliveryId')}`,
+      ),
+
+    /**
+     * Manually retry a delivery. `POST .../deliveries/{delivery}/retry` (no body).
+     * Only a terminal, non-delivered delivery (failed/cancelled) is retryable; anything else is a
+     * 409 `CONFLICT`.
+     */
+    retryDelivery: (appId: AppId, webhookId: number, deliveryId: number) =>
+      serverRequest<Envelope<WebhookDelivery>>(
+        config,
+        `${one(appId, webhookId)}/deliveries/${idSegment(deliveryId, 'deliveryId')}/retry`,
+        { method: 'POST' },
+      ),
+
+    /**
+     * Enqueue a synthetic, SSRF-checked, signed test delivery. `POST .../webhooks/{webhook}/test`
+     * (no body). Returns 202 with `data = { delivery }`.
+     */
+    test: (appId: AppId, webhookId: number) =>
+      serverRequest<Envelope<{ delivery: WebhookDelivery }>>(
+        config,
+        `${one(appId, webhookId)}/test`,
+        { method: 'POST' },
+      ),
+  };
+}
+
 /**
  * Server-side Mozia client for privileged push + installation operations.
  *
@@ -310,10 +505,27 @@ export class MoziaServer {
   readonly config: MoziaServerConfig;
   readonly installations: ReturnType<typeof createServerInstallations>;
   readonly push: ReturnType<typeof createServerPush>;
+  /** Privileged webhook management (requires `webhooks.read` / `webhooks.manage`). */
+  readonly webhooks: ReturnType<typeof createServerWebhooks>;
 
   constructor(config: MoziaServerConfig) {
     this.config = config;
     this.installations = createServerInstallations(config);
     this.push = createServerPush(config);
+    this.webhooks = createServerWebhooks(config);
   }
 }
+
+// Webhook types are re-exported from the SERVER entry only. They are never surfaced from the public
+// `@mozia/js` client entry (`index.ts`), keeping webhook management off the browser/React Native API.
+export { WEBHOOK_EVENT_TYPES, WebhookErrorCode } from './webhook-types.js';
+export type {
+  WebhookCreated,
+  WebhookCreateParams,
+  WebhookDelivery,
+  WebhookDeliveryStatus,
+  WebhookEventType,
+  WebhookSecretReveal,
+  WebhookSubscription,
+  WebhookUpdateParams,
+} from './webhook-types.js';

@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.6.0
+
+For the upcoming **Mozia Core 1.4.0** (unreleased). Additive and backward compatible — no existing
+API changes; `^0.5.0` does **not** match `0.6.0`.
+
+### Added
+
+- **`MoziaServer.webhooks`** — server-only webhook subscription management on the privileged
+  server-key transport (`X-Mozia-Api-Key`), requiring the `webhooks.read` capability for reads and
+  `webhooks.manage` for writes. Exposed **only** from `@mozia/js/server`; it is NOT exported from
+  `@mozia/js` and never enters a client / React Native bundle. All twelve operations:
+  `list`, `create`, `get`, `update`, `enable`, `disable`, `rotateSecret`, `remove`,
+  `listDeliveries`, `getDelivery`, `retryDelivery`, `test`
+  (`/api/apps/{app}/webhooks` …).
+  - The 64-hex signing secret is returned **exactly once**, by `create` and `rotateSecret`; it is
+    never present in `list` / `get` / `update` responses (`secret_version` is the non-sensitive
+    counter). `update` has no secret field — changing the URL keeps the same secret.
+  - Subscriptions carry `events` drawn from `record.created` / `record.updated` / `record.deleted`
+    (the only emitted event types in 1.4.0), an optional `collection_id` scope, and `enabled` state.
+  - Delivery inspection/retry surfaces Core's delivery states
+    (`queued`/`processing`/`delivered`/`retry_pending`/`failed`/`cancelled`); only a terminal,
+    non-delivered delivery (`failed`/`cancelled`) is retryable.
+- **Webhook types** exported from the server entry: subscription, delivery, create/rotate results,
+  and the supported event-type union — shared `MoziaError` identity is preserved across entries.
+
+> **Webhooks are a server-side (privileged) surface.** Delivery is at-least-once with no ordering or
+> exactly-once guarantee; receivers must verify the HMAC signature over the **raw** request body and
+> deduplicate on the event id. Unreleased: these APIs qualify against Core 1.4.0 in CI at publish.
+
 ## 0.5.0
 
 - Push notifications: session-scoped installation self-management (`me/installation` register/updateToken/updateMetadata/remove), masked token suffixes, and the `@mozia/js/server` server-key send path. Qualified against Core 1.3.0 (863299b).

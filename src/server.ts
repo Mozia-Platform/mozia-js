@@ -33,6 +33,15 @@ import type {
   WebhookSubscription,
   WebhookUpdateParams,
 } from './webhook-types.js';
+import type {
+  LifecycleHook,
+  LifecycleHookCreated,
+  LifecycleHookCreateParams,
+  LifecycleHookExecution,
+  LifecycleHookSecretReveal,
+  LifecycleHookTestResult,
+  LifecycleHookUpdateParams,
+} from './lifecycle-hook-types.js';
 
 /**
  * Configuration for the server-side Mozia client.
@@ -480,6 +489,177 @@ function createServerWebhooks(config: MoziaServerConfig) {
   };
 }
 
+/** A plain integer value (priority), or a local INVALID_ARGUMENT. Unlike an id, 0 and negatives are allowed. */
+function integerValue(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    throw new MoziaError(`${name} must be an integer.`, 0, 'INVALID_ARGUMENT');
+  }
+  return value;
+}
+
+/** A boolean value, or a local INVALID_ARGUMENT. */
+function booleanValue(value: unknown, name: string): boolean {
+  if (typeof value !== 'boolean') {
+    throw new MoziaError(`${name} must be a boolean.`, 0, 'INVALID_ARGUMENT');
+  }
+  return value;
+}
+
+/**
+ * A nullable timeout in milliseconds. `null` is a deliberate value (use the Core config default)
+ * and is sent through; a provided non-null value must be a positive integer.
+ */
+function nullableTimeoutMs(value: number | null): number | null {
+  if (value === null) return null;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+    throw new MoziaError('timeoutMs must be a positive integer or null.', 0, 'INVALID_ARGUMENT');
+  }
+  return value;
+}
+
+function lifecycleHookCreateBody(params: LifecycleHookCreateParams): string {
+  if (!params || typeof params.url !== 'string' || params.url === '') {
+    throw new MoziaError('url is required.', 0, 'INVALID_ARGUMENT');
+  }
+  // event is a single required enum value. The exact set is Core's to enforce (422); we only
+  // guarantee a non-empty string, mirroring how the webhook helper leaves the event set to Core.
+  if (typeof params.event !== 'string' || params.event.length === 0) {
+    throw new MoziaError('event is required.', 0, 'INVALID_ARGUMENT');
+  }
+  const body: Record<string, unknown> = { url: params.url, event: params.event };
+  withCollectionId(body, params.collectionId);
+  if (params.priority !== undefined) body.priority = integerValue(params.priority, 'priority');
+  if (params.timeoutMs !== undefined) body.timeout_ms = nullableTimeoutMs(params.timeoutMs);
+  if (params.transformAllowed !== undefined) {
+    body.transform_allowed = booleanValue(params.transformAllowed, 'transformAllowed');
+  }
+  // description is nullable: send it through when the caller named the key at all (including null).
+  if ('description' in params && params.description !== undefined) body.description = params.description;
+  return JSON.stringify(body);
+}
+
+function lifecycleHookUpdateBody(params: LifecycleHookUpdateParams): string {
+  if (!params || typeof params !== 'object') {
+    throw new MoziaError('update params are required.', 0, 'INVALID_ARGUMENT');
+  }
+  const body: Record<string, unknown> = {};
+  // PATCH is partial; §7 fixes the mutable set to url/active/priority/timeout_ms/transform_allowed/
+  // description — event and collection scope are set at creation and never changed here.
+  if (params.url !== undefined) {
+    if (typeof params.url !== 'string' || params.url === '') {
+      throw new MoziaError('url must be a non-empty string when present.', 0, 'INVALID_ARGUMENT');
+    }
+    body.url = params.url;
+  }
+  if (params.active !== undefined) body.active = booleanValue(params.active, 'active');
+  if (params.priority !== undefined) body.priority = integerValue(params.priority, 'priority');
+  if (params.timeoutMs !== undefined) body.timeout_ms = nullableTimeoutMs(params.timeoutMs);
+  if (params.transformAllowed !== undefined) {
+    body.transform_allowed = booleanValue(params.transformAllowed, 'transformAllowed');
+  }
+  if ('description' in params && params.description !== undefined) body.description = params.description;
+  if (Object.keys(body).length === 0) {
+    throw new MoziaError('update requires at least one field to change.', 0, 'INVALID_ARGUMENT');
+  }
+  return JSON.stringify(body);
+}
+
+/**
+ * Server-side lifecycle-hook management (Mozia Core 1.5.0), requiring the `lifecycle_hooks.read`
+ * capability for reads and `lifecycle_hooks.manage` for writes. A public app key or app-user session
+ * holds neither and is refused by Core with 403 before any method runs — so these operations live
+ * ONLY on the server entry point, the same boundary as webhook management.
+ *
+ * Secret discipline: the hook object never carries the signing secret. A generated or rotated secret
+ * is returned exactly once, through {@link LifecycleHooksApi.create}/{@link LifecycleHooksApi.rotateSecret},
+ * and is not available on any later read. Do not log or persist it in cleartext.
+ */
+function createServerLifecycleHooks(config: MoziaServerConfig) {
+  const base = (appId: AppId) => appPath(appId, '/lifecycle-hooks');
+  const one = (appId: AppId, hookId: number) =>
+    appPath(appId, `/lifecycle-hooks/${idSegment(hookId, 'hookId')}`);
+
+  return {
+    /** List hooks (paginated; secret never included). `GET /api/apps/{app}/lifecycle-hooks`. */
+    list: (appId: AppId, options: { limit?: number; skip?: number } = {}) =>
+      serverRequest<PaginatedResponse<LifecycleHook>>(config, `${base(appId)}${pageQuery(options)}`),
+
+    /**
+     * Create a hook. `POST /api/apps/{app}/lifecycle-hooks` → 201.
+     *
+     * Returns `data = { hook, secret }`: the signing secret is revealed EXACTLY ONCE here and can
+     * never be read back. Capture it now (rotate to get a fresh one).
+     */
+    create: async (appId: AppId, params: LifecycleHookCreateParams) =>
+      serverRequest<Envelope<LifecycleHookCreated>>(config, base(appId), {
+        method: 'POST',
+        body: lifecycleHookCreateBody(params),
+      }),
+
+    /** Inspect one hook. `GET /api/apps/{app}/lifecycle-hooks/{hook}`. */
+    get: (appId: AppId, hookId: number) =>
+      serverRequest<Envelope<LifecycleHook>>(config, one(appId, hookId)),
+
+    /**
+     * Partially update a hook. `PATCH /api/apps/{app}/lifecycle-hooks/{hook}`.
+     * Mutable fields only (url/active/priority/timeout_ms/transform_allowed/description); the event,
+     * collection scope and secret are never changed here (use rotate-secret for the secret).
+     */
+    update: async (appId: AppId, hookId: number, params: LifecycleHookUpdateParams) =>
+      serverRequest<Envelope<LifecycleHook>>(config, one(appId, hookId), {
+        method: 'PATCH',
+        body: lifecycleHookUpdateBody(params),
+      }),
+
+    /** Delete a hook. `DELETE /api/apps/{app}/lifecycle-hooks/{hook}`. */
+    delete: (appId: AppId, hookId: number) =>
+      serverRequest<{ success: boolean; message: string }>(config, one(appId, hookId), {
+        method: 'DELETE',
+      }),
+
+    /** Activate a hook. `POST /api/apps/{app}/lifecycle-hooks/{hook}/activate` (no body). */
+    activate: (appId: AppId, hookId: number) =>
+      serverRequest<Envelope<LifecycleHook>>(config, `${one(appId, hookId)}/activate`, {
+        method: 'POST',
+      }),
+
+    /** Deactivate a hook. `POST /api/apps/{app}/lifecycle-hooks/{hook}/deactivate` (no body). */
+    deactivate: (appId: AppId, hookId: number) =>
+      serverRequest<Envelope<LifecycleHook>>(config, `${one(appId, hookId)}/deactivate`, {
+        method: 'POST',
+      }),
+
+    /**
+     * Rotate the signing secret. `POST /api/apps/{app}/lifecycle-hooks/{hook}/rotate-secret` (no body).
+     * Returns `data = { secret }`: the new secret is revealed EXACTLY ONCE and the previous secret
+     * stops signing new requests.
+     */
+    rotateSecret: (appId: AppId, hookId: number) =>
+      serverRequest<Envelope<LifecycleHookSecretReveal>>(config, `${one(appId, hookId)}/rotate-secret`, {
+        method: 'POST',
+      }),
+
+    /** List a hook's execution history/diagnostics (paginated). `GET .../{hook}/executions`. */
+    executions: (appId: AppId, hookId: number, options: { limit?: number; skip?: number } = {}) =>
+      serverRequest<PaginatedResponse<LifecycleHookExecution>>(
+        config,
+        `${one(appId, hookId)}/executions${pageQuery(options)}`,
+      ),
+
+    /**
+     * Send a synthetic, SSRF-checked, signed test request to the hook and record an execution; no
+     * record is written. `POST .../{hook}/test` (no body) → 202. Returns `data = { result }` (the
+     * recorded execution's id is `result.execution_id`).
+     */
+    test: (appId: AppId, hookId: number) =>
+      serverRequest<Envelope<{ result: LifecycleHookTestResult }>>(
+        config,
+        `${one(appId, hookId)}/test`,
+        { method: 'POST' },
+      ),
+  };
+}
+
 /**
  * Server-side Mozia client for privileged push + installation operations.
  *
@@ -507,12 +687,15 @@ export class MoziaServer {
   readonly push: ReturnType<typeof createServerPush>;
   /** Privileged webhook management (requires `webhooks.read` / `webhooks.manage`). */
   readonly webhooks: ReturnType<typeof createServerWebhooks>;
+  /** Privileged lifecycle-hook management (requires `lifecycle_hooks.read` / `lifecycle_hooks.manage`). */
+  readonly lifecycleHooks: ReturnType<typeof createServerLifecycleHooks>;
 
   constructor(config: MoziaServerConfig) {
     this.config = config;
     this.installations = createServerInstallations(config);
     this.push = createServerPush(config);
     this.webhooks = createServerWebhooks(config);
+    this.lifecycleHooks = createServerLifecycleHooks(config);
   }
 }
 
@@ -529,3 +712,19 @@ export type {
   WebhookSubscription,
   WebhookUpdateParams,
 } from './webhook-types.js';
+
+// Lifecycle-hook types are re-exported from the SERVER entry only, the same boundary as webhooks:
+// they are never surfaced from the public `@mozia/js` client entry (`index.ts`).
+export { LIFECYCLE_HOOK_EVENTS, LifecycleHookErrorCode } from './lifecycle-hook-types.js';
+export type {
+  LifecycleHook,
+  LifecycleHookCreated,
+  LifecycleHookCreateParams,
+  LifecycleHookEvent,
+  LifecycleHookExecution,
+  LifecycleHookExecutionOutcome,
+  LifecycleHookPhase,
+  LifecycleHookSecretReveal,
+  LifecycleHookTestResult,
+  LifecycleHookUpdateParams,
+} from './lifecycle-hook-types.js';

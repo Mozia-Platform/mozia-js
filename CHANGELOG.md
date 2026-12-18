@@ -14,6 +14,10 @@ backward compatible — no existing API changes.
 - **M4 — lifecycle→function target.** `lifecycleHooks.create` accepts `targetKind: 'function'` +
   `targetFunctionId` (after-events only; no `url` required), so an after-hook can invoke a function.
   `LifecycleHook` gains `target_kind` / `target_function_id`, and `url` is now `string | null`.
+- **Execution identity.** `functions.create`/`functions.update` accept `executionIdentity`
+  (`'caller'` default | `'service'`) and `serviceGrants` (subset of `records.read`/`records.write`),
+  reflected on the `MoziaFunction` result. Caller-scoped runs the Core broker as the invoker (an app
+  user is bound to their own ACLs); service-scoped is an explicit, manage-authorized identity.
 - **`MoziaFunctionContext` / `MoziaFunctionRecord` types** for function authors: the runtime `context`
   a handler receives, including `context.mozia.records.{list,get,create,update,delete}` — the scoped
   Core broker (over stdio, no network), present only when the function has Core access.

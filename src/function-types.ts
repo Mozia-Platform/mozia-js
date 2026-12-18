@@ -92,6 +92,11 @@ export interface MoziaFunction {
   /** Per-function app-user invoke policy (Core 1.6.0 M3). null = any app user of the app may invoke
    *  (when `app_user` is in `invoke_auth`); otherwise only the listed app-user ids. */
   app_user_access: { app_user_ids: number[] } | null;
+  /** The Core-broker execution identity (Core 1.6.0): `caller` (default) acts as the invoker;
+   *  `service` acts as an explicit, manage-authorized identity narrowed to `service_grants`. */
+  execution_identity: 'caller' | 'service';
+  /** Granted capabilities for a `service` identity (subset of `records.read` / `records.write`). */
+  service_grants: string[];
   /** Whether the sandbox may reach the Core API host (default false → net default-deny). */
   allow_net: boolean;
   /** The declared env-var names the sandbox is allowed to read (`--allow-env` names only). */
@@ -210,6 +215,10 @@ export interface FunctionCreateParams {
   /** Per-function app-user invoke policy (M3). Omit/null = any app user of the app (when `app_user`
    *  is in `invokeAuth`); otherwise restrict to these app-user ids. */
   appUserAccess?: { appUserIds: number[] } | null;
+  /** Core-broker execution identity: `caller` (default) or `service` (needs `serviceGrants`). */
+  executionIdentity?: 'caller' | 'service';
+  /** For a `service` identity: granted caps, a subset of `records.read` / `records.write`. */
+  serviceGrants?: Array<'records.read' | 'records.write'>;
   /** Whether the sandbox may reach the Core API host (default false). */
   allowNet?: boolean;
   /** Declared env-var names the sandbox may read. */
@@ -232,6 +241,8 @@ export interface FunctionUpdateParams {
   invokeAuth?: FunctionInvokeAuth[];
   /** Per-function app-user invoke policy (M3); null clears the allow-list. */
   appUserAccess?: { appUserIds: number[] } | null;
+  executionIdentity?: 'caller' | 'service';
+  serviceGrants?: Array<'records.read' | 'records.write'>;
   allowNet?: boolean;
   allowEnv?: string[];
   env?: Record<string, string>;

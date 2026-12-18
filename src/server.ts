@@ -802,6 +802,8 @@ function functionCreateBody(params: FunctionCreateParams): string {
   }
   if (params.invokeAuth !== undefined) body.invoke_auth = invokeAuthList(params.invokeAuth);
   if ('appUserAccess' in params && params.appUserAccess !== undefined) body.app_user_access = appUserAccessBody(params.appUserAccess);
+  if (params.executionIdentity !== undefined) body.execution_identity = params.executionIdentity;
+  if (params.serviceGrants !== undefined) body.service_grants = params.serviceGrants;
   if (params.allowNet !== undefined) body.allow_net = booleanValue(params.allowNet, 'allowNet');
   if (params.allowEnv !== undefined) body.allow_env = stringList(params.allowEnv, 'allowEnv');
   if (params.env !== undefined) body.env = envMap(params.env);
@@ -823,6 +825,8 @@ function functionUpdateBody(params: FunctionUpdateParams): string {
   }
   if (params.invokeAuth !== undefined) body.invoke_auth = invokeAuthList(params.invokeAuth);
   if ('appUserAccess' in params && params.appUserAccess !== undefined) body.app_user_access = appUserAccessBody(params.appUserAccess);
+  if (params.executionIdentity !== undefined) body.execution_identity = params.executionIdentity;
+  if (params.serviceGrants !== undefined) body.service_grants = params.serviceGrants;
   if (params.allowNet !== undefined) body.allow_net = booleanValue(params.allowNet, 'allowNet');
   if (params.allowEnv !== undefined) body.allow_env = stringList(params.allowEnv, 'allowEnv');
   if (params.env !== undefined) body.env = envMap(params.env);

@@ -450,3 +450,9 @@ test('create maps appUserAccess: null → null (clears the allow-list)', async (
   await server().functions.create(1, { name: 'notify', invokeAuth: ['app_user'], appUserAccess: null });
   assert.deepEqual(calls[0].body, { name: 'notify', invoke_auth: ['app_user'], app_user_access: null });
 });
+
+test('create maps executionIdentity + serviceGrants (service identity)', async () => {
+  const calls = captureFetch({ status: 201, json: { success: true, data: FUNCTION } });
+  await server().functions.create(1, { name: 'svc', executionIdentity: 'service', serviceGrants: ['records.write'] });
+  assert.deepEqual(calls[0].body, { name: 'svc', execution_identity: 'service', service_grants: ['records.write'] });
+});

@@ -42,6 +42,17 @@ import type {
   LifecycleHookTestResult,
   LifecycleHookUpdateParams,
 } from './lifecycle-hook-types.js';
+import type {
+  FunctionCreateParams,
+  FunctionDeployRevisionParams,
+  FunctionInvocation,
+  FunctionInvokeAuth,
+  FunctionInvokeOptions,
+  FunctionRevision,
+  FunctionSecretReveal,
+  FunctionUpdateParams,
+  MoziaFunction,
+} from './function-types.js';
 
 /**
  * Configuration for the server-side Mozia client.
@@ -660,6 +671,339 @@ function createServerLifecycleHooks(config: MoziaServerConfig) {
   };
 }
 
+/** A positive integer config value (timeout/memory/concurrency), or a local INVALID_ARGUMENT. */
+function positiveIntValue(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+    throw new MoziaError(`${name} must be a positive integer.`, 0, 'INVALID_ARGUMENT');
+  }
+  return value;
+}
+
+/** A non-empty array of non-empty strings (e.g. declared env-var names), or a local INVALID_ARGUMENT. */
+function stringList(value: unknown, name: string): string[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new MoziaError(`${name} must be a non-empty array of strings.`, 0, 'INVALID_ARGUMENT');
+  }
+  if (value.some((v) => typeof v !== 'string' || v === '')) {
+    throw new MoziaError(`each entry of ${name} must be a non-empty string.`, 0, 'INVALID_ARGUMENT');
+  }
+  return value as string[];
+}
+
+/** The permitted per-function invoke-auth values; the exact set the SDK guards locally (§5). */
+const INVOKE_AUTH_VALUES: readonly FunctionInvokeAuth[] = ['server', 'dashboard', 'app_user'];
+
+/** A non-empty set of valid invoke-auth values (§5), or a local INVALID_ARGUMENT. */
+function invokeAuthList(value: unknown): FunctionInvokeAuth[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new MoziaError(
+      "invokeAuth must be a non-empty array of 'server' | 'dashboard' | 'app_user'.",
+      0,
+      'INVALID_ARGUMENT',
+    );
+  }
+  if (value.some((v) => !INVOKE_AUTH_VALUES.includes(v as FunctionInvokeAuth))) {
+    throw new MoziaError(
+      "each invokeAuth entry must be one of 'server' | 'dashboard' | 'app_user'.",
+      0,
+      'INVALID_ARGUMENT',
+    );
+  }
+  return value as FunctionInvokeAuth[];
+}
+
+/** A plain string→string config map (the non-secret `env`), or a local INVALID_ARGUMENT. */
+function envMap(value: unknown): Record<string, string> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new MoziaError('env must be an object mapping names to string values.', 0, 'INVALID_ARGUMENT');
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.some(([, v]) => typeof v !== 'string')) {
+    throw new MoziaError('each env value must be a string.', 0, 'INVALID_ARGUMENT');
+  }
+  return value as Record<string, string>;
+}
+
+/**
+ * Validates the `{function}` route segment, which Core binds by NAME or numeric id. A number (or a
+ * plain decimal string) is an id, validated like any other id; any other string is a function name,
+ * refused if empty, `.`/`..`, or carrying a path separator / control character / whitespace (so a
+ * name can never traverse into another route), then percent-encoded. Mirrors {@link idSegment}'s
+ * local-INVALID_ARGUMENT discipline.
+ */
+function functionSegment(value: unknown, name: string): string {
+  if (typeof value === 'number') {
+    return idSegment(value, name);
+  }
+  if (typeof value === 'string') {
+    if (/^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value))) {
+      return value; // a numeric-id string: address it as an id
+    }
+    if (value !== '' && value !== '.' && value !== '..' && !/[/\\\s\u0000-\u001f\u007f]/.test(value)) {
+      return encodeURIComponent(value);
+    }
+  }
+  let shown: string;
+  try {
+    shown = typeof value === 'number' ? String(value) : (JSON.stringify(value) ?? String(value));
+  } catch {
+    shown = typeof value;
+  }
+  throw new MoziaError(`${name} must be a function name or a positive integer id; got ${shown}.`, 0, 'INVALID_ARGUMENT');
+}
+
+/** Validates a secret name path segment (same rules as a function name), percent-encoded. */
+function secretNameSegment(value: unknown): string {
+  if (
+    typeof value !== 'string' ||
+    value === '' ||
+    value === '.' ||
+    value === '..' ||
+    /[/\\\s\u0000-\u001f\u007f]/.test(value)
+  ) {
+    throw new MoziaError('secret name must be a non-empty name without a path separator.', 0, 'INVALID_ARGUMENT');
+  }
+  return encodeURIComponent(value);
+}
+
+function functionCreateBody(params: FunctionCreateParams): string {
+  if (!params || typeof params.name !== 'string' || params.name === '') {
+    throw new MoziaError('name is required.', 0, 'INVALID_ARGUMENT');
+  }
+  const body: Record<string, unknown> = { name: params.name };
+  if (params.runtime !== undefined) {
+    if (typeof params.runtime !== 'string' || params.runtime === '') {
+      throw new MoziaError('runtime must be a non-empty string when present.', 0, 'INVALID_ARGUMENT');
+    }
+    body.runtime = params.runtime;
+  }
+  // description is nullable: send it through when the caller named the key at all (including null).
+  if ('description' in params && params.description !== undefined) body.description = params.description;
+  if (params.timeoutMs !== undefined) body.timeout_ms = positiveIntValue(params.timeoutMs, 'timeoutMs');
+  if (params.memoryMb !== undefined) body.memory_mb = positiveIntValue(params.memoryMb, 'memoryMb');
+  if (params.maxConcurrency !== undefined) {
+    body.max_concurrency = positiveIntValue(params.maxConcurrency, 'maxConcurrency');
+  }
+  if (params.invokeAuth !== undefined) body.invoke_auth = invokeAuthList(params.invokeAuth);
+  if (params.allowNet !== undefined) body.allow_net = booleanValue(params.allowNet, 'allowNet');
+  if (params.allowEnv !== undefined) body.allow_env = stringList(params.allowEnv, 'allowEnv');
+  if (params.env !== undefined) body.env = envMap(params.env);
+  return JSON.stringify(body);
+}
+
+function functionUpdateBody(params: FunctionUpdateParams): string {
+  if (!params || typeof params !== 'object') {
+    throw new MoziaError('update params are required.', 0, 'INVALID_ARGUMENT');
+  }
+  const body: Record<string, unknown> = {};
+  // PATCH is partial; §4 fixes the mutable set to config only — name and runtime are set at creation
+  // and never change here, and secrets move only through setSecret/deleteSecret.
+  if ('description' in params && params.description !== undefined) body.description = params.description;
+  if (params.timeoutMs !== undefined) body.timeout_ms = positiveIntValue(params.timeoutMs, 'timeoutMs');
+  if (params.memoryMb !== undefined) body.memory_mb = positiveIntValue(params.memoryMb, 'memoryMb');
+  if (params.maxConcurrency !== undefined) {
+    body.max_concurrency = positiveIntValue(params.maxConcurrency, 'maxConcurrency');
+  }
+  if (params.invokeAuth !== undefined) body.invoke_auth = invokeAuthList(params.invokeAuth);
+  if (params.allowNet !== undefined) body.allow_net = booleanValue(params.allowNet, 'allowNet');
+  if (params.allowEnv !== undefined) body.allow_env = stringList(params.allowEnv, 'allowEnv');
+  if (params.env !== undefined) body.env = envMap(params.env);
+  if (Object.keys(body).length === 0) {
+    throw new MoziaError('update requires at least one field to change.', 0, 'INVALID_ARGUMENT');
+  }
+  return JSON.stringify(body);
+}
+
+function functionRevisionBody(params: FunctionDeployRevisionParams): string {
+  if (!params || typeof params.source !== 'string' || params.source === '') {
+    throw new MoziaError('source is required.', 0, 'INVALID_ARGUMENT');
+  }
+  const body: Record<string, unknown> = { source: params.source };
+  if (params.entrypoint !== undefined) {
+    if (typeof params.entrypoint !== 'string' || params.entrypoint === '') {
+      throw new MoziaError('entrypoint must be a non-empty string when present.', 0, 'INVALID_ARGUMENT');
+    }
+    body.entrypoint = params.entrypoint;
+  }
+  return JSON.stringify(body);
+}
+
+function functionInvokeBody(input: unknown, options: FunctionInvokeOptions): string {
+  const body: Record<string, unknown> = {};
+  if (input !== undefined) body.input = input;
+  if (options?.mode !== undefined) {
+    if (options.mode !== 'sync' && options.mode !== 'async') {
+      throw new MoziaError("mode must be 'sync' or 'async'.", 0, 'INVALID_ARGUMENT');
+    }
+    body.mode = options.mode;
+  }
+  return JSON.stringify(body);
+}
+
+function functionSecretBody(value: unknown): string {
+  if (typeof value !== 'string' || value === '') {
+    throw new MoziaError('secret value must be a non-empty string.', 0, 'INVALID_ARGUMENT');
+  }
+  return JSON.stringify({ value });
+}
+
+/**
+ * Server-side Functions-runtime management + invocation (Mozia Core 1.6.0), requiring the
+ * `functions.read` capability for reads, `functions.manage` for writes (create/update/delete/deploy/
+ * activate/secrets) and `functions.invoke` for invocation. A public app key or app-user session holds
+ * none of these and is refused by Core with 403 before any method runs — so these operations live
+ * ONLY on the server entry point, the same boundary as webhook and lifecycle-hook management.
+ *
+ * Secret + source discipline: secrets are WRITE-ONLY — `setSecret` answers with only
+ * `{ name, secret_version }` and a value is never returned on any read. Source bytes are never
+ * returned either; a revision carries its `digest`, not its `source`. Do not log a secret value.
+ *
+ * Maturity: BETA. Core runs function code OUT-OF-PROCESS in a sandbox and FAILS CLOSED when no
+ * healthy, hostile-code-safe isolation provider is configured: activation is blocked and invocations
+ * short-circuit to status `rejected` with `error_code` `FUNCTIONS_ISOLATION_UNAVAILABLE` (§2.3).
+ */
+function createServerFunctions(config: MoziaServerConfig) {
+  const base = (appId: AppId) => appPath(appId, '/functions');
+  const one = (appId: AppId, fn: string | number) =>
+    appPath(appId, `/functions/${functionSegment(fn, 'function')}`);
+
+  return {
+    /** List functions (paginated; no source, no secrets). `GET /api/apps/{app}/functions`. */
+    list: (appId: AppId, options: { limit?: number; skip?: number } = {}) =>
+      serverRequest<PaginatedResponse<MoziaFunction>>(config, `${base(appId)}${pageQuery(options)}`),
+
+    /**
+     * Create a function. `POST /api/apps/{app}/functions`.
+     *
+     * `name` is required and unique per app; `name`/`runtime` are fixed at creation. Creating does
+     * NOT activate — deploy a revision and `activate` (activation is gated by the fail-closed
+     * isolation gate, §2.3).
+     */
+    create: async (appId: AppId, params: FunctionCreateParams) =>
+      serverRequest<Envelope<MoziaFunction>>(config, base(appId), {
+        method: 'POST',
+        body: functionCreateBody(params),
+      }),
+
+    /**
+     * Inspect one function by name or id. `GET /api/apps/{app}/functions/{function}`.
+     * Returns metadata + the active revision's digest; never the source or secrets.
+     */
+    get: (appId: AppId, fn: string | number) =>
+      serverRequest<Envelope<MoziaFunction>>(config, one(appId, fn)),
+
+    /**
+     * Partially update a function's config. `PATCH /api/apps/{app}/functions/{function}`.
+     * Mutable config only (timeout/memory/concurrency/invoke_auth/allow_net/allow_env/env/description);
+     * name and runtime are fixed at creation, and secrets change only via setSecret/deleteSecret.
+     */
+    update: async (appId: AppId, fn: string | number, patch: FunctionUpdateParams) =>
+      serverRequest<Envelope<MoziaFunction>>(config, one(appId, fn), {
+        method: 'PATCH',
+        body: functionUpdateBody(patch),
+      }),
+
+    /** Delete (soft) a function. `DELETE /api/apps/{app}/functions/{function}`. */
+    delete: (appId: AppId, fn: string | number) =>
+      serverRequest<{ success: boolean; message: string }>(config, one(appId, fn), {
+        method: 'DELETE',
+      }),
+
+    /**
+     * Deploy a new immutable revision. `POST /api/apps/{app}/functions/{function}/revisions`.
+     * Returns the created {@link FunctionRevision} (`revision`, `digest`, …). Deploying does NOT
+     * activate — call `activate` with the returned revision.
+     */
+    deployRevision: async (appId: AppId, fn: string | number, params: FunctionDeployRevisionParams) =>
+      serverRequest<Envelope<FunctionRevision>>(config, `${one(appId, fn)}/revisions`, {
+        method: 'POST',
+        body: functionRevisionBody(params),
+      }),
+
+    /** List a function's immutable revisions (paginated; no source). `GET .../{function}/revisions`. */
+    revisions: (appId: AppId, fn: string | number, options: { limit?: number; skip?: number } = {}) =>
+      serverRequest<PaginatedResponse<FunctionRevision>>(
+        config,
+        `${one(appId, fn)}/revisions${pageQuery(options)}`,
+      ),
+
+    /**
+     * Activate a revision. `POST /api/apps/{app}/functions/{function}/activate`.
+     * Pass a `revisionId` to activate a specific revision; omit it to activate the latest. Gated by
+     * the fail-closed isolation gate — refused if no hardened provider is available (§2.3).
+     */
+    activate: (appId: AppId, fn: string | number, revisionId?: number) =>
+      serverRequest<Envelope<MoziaFunction>>(config, `${one(appId, fn)}/activate`, {
+        method: 'POST',
+        body:
+          revisionId !== undefined
+            ? JSON.stringify({ revision_id: Number(idSegment(revisionId, 'revisionId')) })
+            : undefined,
+      }),
+
+    /** Deactivate a function. `POST /api/apps/{app}/functions/{function}/deactivate` (no body). */
+    deactivate: (appId: AppId, fn: string | number) =>
+      serverRequest<Envelope<MoziaFunction>>(config, `${one(appId, fn)}/deactivate`, {
+        method: 'POST',
+      }),
+
+    /**
+     * Set (create or overwrite) a secret. `PUT /api/apps/{app}/functions/{function}/secrets/{name}`.
+     * WRITE-ONLY: the response carries only `{ name, secret_version }` — the value is never returned
+     * on any read. Do not log the value.
+     */
+    setSecret: async (appId: AppId, fn: string | number, name: string, value: string) =>
+      serverRequest<Envelope<FunctionSecretReveal>>(
+        config,
+        `${one(appId, fn)}/secrets/${secretNameSegment(name)}`,
+        { method: 'PUT', body: functionSecretBody(value) },
+      ),
+
+    /** Delete a secret. `DELETE /api/apps/{app}/functions/{function}/secrets/{name}`. */
+    deleteSecret: (appId: AppId, fn: string | number, name: string) =>
+      serverRequest<{ success: boolean; message: string }>(
+        config,
+        `${one(appId, fn)}/secrets/${secretNameSegment(name)}`,
+        { method: 'DELETE' },
+      ),
+
+    /**
+     * Invoke a function. `POST /api/apps/{app}/functions/{function}/invoke`.
+     *
+     * `mode: 'sync'` waits for a bounded result (`{ result, logs, status, … }`); `mode: 'async'`
+     * enqueues and returns the queued invocation (HTTP 202). Either way the response decodes to a
+     * {@link FunctionInvocation}. Code still runs OUT-OF-PROCESS; a fail-closed isolation gate yields
+     * a `rejected` invocation (§2.3). Delivery is at-least-once (dedupe on `correlation_id`).
+     */
+    invoke: async (
+      appId: AppId,
+      fn: string | number,
+      input?: unknown,
+      options: FunctionInvokeOptions = {},
+    ) =>
+      serverRequest<Envelope<FunctionInvocation>>(config, `${one(appId, fn)}/invoke`, {
+        method: 'POST',
+        body: functionInvokeBody(input, options),
+      }),
+
+    /** List a function's invocation history (paginated). `GET .../{function}/invocations`. */
+    invocations: (appId: AppId, fn: string | number, options: { limit?: number; skip?: number } = {}) =>
+      serverRequest<PaginatedResponse<FunctionInvocation>>(
+        config,
+        `${one(appId, fn)}/invocations${pageQuery(options)}`,
+      ),
+
+    /**
+     * Inspect one invocation (status + logs + bounded result). `GET .../{function}/invocations/{id}`.
+     */
+    invocation: (appId: AppId, fn: string | number, invocationId: number) =>
+      serverRequest<Envelope<FunctionInvocation>>(
+        config,
+        `${one(appId, fn)}/invocations/${idSegment(invocationId, 'invocationId')}`,
+      ),
+  };
+}
+
 /**
  * Server-side Mozia client for privileged push + installation operations.
  *
@@ -689,6 +1033,11 @@ export class MoziaServer {
   readonly webhooks: ReturnType<typeof createServerWebhooks>;
   /** Privileged lifecycle-hook management (requires `lifecycle_hooks.read` / `lifecycle_hooks.manage`). */
   readonly lifecycleHooks: ReturnType<typeof createServerLifecycleHooks>;
+  /**
+   * Privileged Functions-runtime management + invocation (requires `functions.read` /
+   * `functions.manage` / `functions.invoke`). BETA; fails closed without hardened isolation (§2.3).
+   */
+  readonly functions: ReturnType<typeof createServerFunctions>;
 
   constructor(config: MoziaServerConfig) {
     this.config = config;
@@ -696,6 +1045,7 @@ export class MoziaServer {
     this.push = createServerPush(config);
     this.webhooks = createServerWebhooks(config);
     this.lifecycleHooks = createServerLifecycleHooks(config);
+    this.functions = createServerFunctions(config);
   }
 }
 
@@ -728,3 +1078,22 @@ export type {
   LifecycleHookTestResult,
   LifecycleHookUpdateParams,
 } from './lifecycle-hook-types.js';
+
+// Functions-runtime types are re-exported from the SERVER entry only, the same boundary as webhooks
+// and lifecycle hooks: they are never surfaced from the public `@mozia/js` client entry (`index.ts`).
+export { FUNCTION_INVOKE_AUTH, FunctionErrorCode } from './function-types.js';
+export type {
+  FunctionCreateParams,
+  FunctionDeployRevisionParams,
+  FunctionInvocation,
+  FunctionInvocationStatus,
+  FunctionInvocationTrigger,
+  FunctionInvokeAuth,
+  FunctionInvokeMode,
+  FunctionInvokeOptions,
+  FunctionRevision,
+  FunctionRuntime,
+  FunctionSecretReveal,
+  FunctionUpdateParams,
+  MoziaFunction,
+} from './function-types.js';

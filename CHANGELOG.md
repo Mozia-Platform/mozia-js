@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.7.1 (unreleased)
+
+For the upcoming **Mozia Core 1.6.0** OSS Functions Runtime (unreleased, **BETA**). Additive and
+backward compatible — no existing API changes. Not yet published; the package version stays `0.7.0`.
+
+### Added
+
+- **`MoziaServer.functions`** — server-only Functions-runtime management + invocation on the
+  privileged server-key transport (`X-Mozia-Api-Key`), requiring the `functions.read` capability for
+  reads, `functions.manage` for writes (create/update/delete/deploy/activate/secrets) and
+  `functions.invoke` for invocation. Exposed **only** from `@mozia/js/server`; it is NOT exported
+  from `@mozia/js` and never enters a client / React Native bundle (verified by the server/client
+  boundary test — the client keeps only the pre-existing deprecated `client.functions.invoke` stub).
+  Operations mirror `client.lifecycleHooks.*` / `client.webhooks.*`:
+  `list`, `create`, `get`, `update`, `delete`, `deployRevision`, `revisions`, `activate`,
+  `deactivate`, `setSecret`, `deleteSecret`, `invoke`, `invocations`, `invocation`
+  (`/api/apps/{app}/functions` …). A function is addressed by **name or numeric id**.
+  - Secrets are **write-only**: `setSecret` answers with only `{ name, secret_version }` and a value
+    is never returned on any read. Revision source bytes are never returned either — a revision
+    carries its sha256 `digest`, not its `source`.
+  - Functions carry per-function config (`timeout_ms`, `memory_mb`, `max_concurrency`,
+    `invoke_auth` as a set of `server` / `dashboard` / `app_user`, `allow_net`, `allow_env`, non-secret
+    `env`). `deployRevision` adds an immutable revision; `activate` switches the active revision;
+    `invoke` runs `sync` (bounded result) or `async` (HTTP 202 queued). `invocations` / `invocation`
+    return bounded, secret-redacted status + logs + result.
+- **Functions-runtime types** exported from the server entry: `MoziaFunction`, `FunctionRevision`,
+  `FunctionInvocation`, the invoke-auth / mode / status / trigger unions, the create/update/deploy
+  params and `FunctionSecretReveal`, plus the `FUNCTION_INVOKE_AUTH` constant and `FunctionErrorCode`
+  — the shared `MoziaError` identity is preserved across entries.
+
+> **Functions are a server-side (privileged) surface and ship as BETA.** Core runs function code
+> OUT-OF-PROCESS in a sandbox and **fails closed** without a healthy, hostile-code-safe isolation
+> provider: activation is blocked and invocations short-circuit to status `rejected` with
+> `error_code` `FUNCTIONS_ISOLATION_UNAVAILABLE`. Invocation delivery is at-least-once with no
+> exactly-once guarantee — deduplicate on `correlation_id`. Unreleased: these APIs qualify against
+> Core 1.6.0 in CI at publish.
+
 ## 0.7.0
 
 For the upcoming **Mozia Core 1.5.0** (unreleased). Additive and backward compatible — no existing

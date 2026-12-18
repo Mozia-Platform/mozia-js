@@ -529,15 +529,21 @@ function nullableTimeoutMs(value: number | null): number | null {
 }
 
 function lifecycleHookCreateBody(params: LifecycleHookCreateParams): string {
-  if (!params || typeof params.url !== 'string' || params.url === '') {
-    throw new MoziaError('url is required.', 0, 'INVALID_ARGUMENT');
-  }
-  // event is a single required enum value. The exact set is Core's to enforce (422); we only
-  // guarantee a non-empty string, mirroring how the webhook helper leaves the event set to Core.
-  if (typeof params.event !== 'string' || params.event.length === 0) {
+  if (!params || typeof params.event !== 'string' || params.event.length === 0) {
     throw new MoziaError('event is required.', 0, 'INVALID_ARGUMENT');
   }
-  const body: Record<string, unknown> = { url: params.url, event: params.event };
+  const isFunction = params.targetKind === 'function';
+  const body: Record<string, unknown> = { event: params.event };
+  if (isFunction) {
+    // A function target (M4) needs no URL; it invokes the named function (after-events only).
+    body.target_kind = 'function';
+    body.target_function_id = positiveIntValue(params.targetFunctionId, 'targetFunctionId');
+  } else {
+    if (typeof params.url !== 'string' || params.url === '') {
+      throw new MoziaError('url is required for a url target.', 0, 'INVALID_ARGUMENT');
+    }
+    body.url = params.url;
+  }
   withCollectionId(body, params.collectionId);
   if (params.priority !== undefined) body.priority = integerValue(params.priority, 'priority');
   if (params.timeoutMs !== undefined) body.timeout_ms = nullableTimeoutMs(params.timeoutMs);
@@ -690,6 +696,16 @@ function stringList(value: unknown, name: string): string[] {
   return value as string[];
 }
 
+/** Map an app-user access policy to the Core body shape, or null. (M3) */
+function appUserAccessBody(value: unknown): { app_user_ids: number[] } | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new MoziaError('appUserAccess must be an object { appUserIds: number[] } or null.', 0, 'INVALID_ARGUMENT');
+  }
+  const ids = (value as { appUserIds?: unknown }).appUserIds;
+  return { app_user_ids: positiveIntList(ids, 'appUserAccess.appUserIds') };
+}
+
 /** The permitted per-function invoke-auth values; the exact set the SDK guards locally (§5). */
 const INVOKE_AUTH_VALUES: readonly FunctionInvokeAuth[] = ['server', 'dashboard', 'app_user'];
 
@@ -785,6 +801,7 @@ function functionCreateBody(params: FunctionCreateParams): string {
     body.max_concurrency = positiveIntValue(params.maxConcurrency, 'maxConcurrency');
   }
   if (params.invokeAuth !== undefined) body.invoke_auth = invokeAuthList(params.invokeAuth);
+  if ('appUserAccess' in params && params.appUserAccess !== undefined) body.app_user_access = appUserAccessBody(params.appUserAccess);
   if (params.allowNet !== undefined) body.allow_net = booleanValue(params.allowNet, 'allowNet');
   if (params.allowEnv !== undefined) body.allow_env = stringList(params.allowEnv, 'allowEnv');
   if (params.env !== undefined) body.env = envMap(params.env);
@@ -805,6 +822,7 @@ function functionUpdateBody(params: FunctionUpdateParams): string {
     body.max_concurrency = positiveIntValue(params.maxConcurrency, 'maxConcurrency');
   }
   if (params.invokeAuth !== undefined) body.invoke_auth = invokeAuthList(params.invokeAuth);
+  if ('appUserAccess' in params && params.appUserAccess !== undefined) body.app_user_access = appUserAccessBody(params.appUserAccess);
   if (params.allowNet !== undefined) body.allow_net = booleanValue(params.allowNet, 'allowNet');
   if (params.allowEnv !== undefined) body.allow_env = stringList(params.allowEnv, 'allowEnv');
   if (params.env !== undefined) body.env = envMap(params.env);

@@ -89,6 +89,9 @@ export interface MoziaFunction {
   max_concurrency: number;
   /** Who may invoke this function (§5). A set; a server-key caller always needs the `functions.invoke` scope. */
   invoke_auth: FunctionInvokeAuth[];
+  /** Per-function app-user invoke policy (Core 1.6.0 M3). null = any app user of the app may invoke
+   *  (when `app_user` is in `invoke_auth`); otherwise only the listed app-user ids. */
+  app_user_access: { app_user_ids: number[] } | null;
   /** Whether the sandbox may reach the Core API host (default false → net default-deny). */
   allow_net: boolean;
   /** The declared env-var names the sandbox is allowed to read (`--allow-env` names only). */
@@ -204,6 +207,9 @@ export interface FunctionCreateParams {
   maxConcurrency?: number;
   /** Who may invoke (§5). A non-empty set drawn from `server` / `dashboard` / `app_user`. */
   invokeAuth?: FunctionInvokeAuth[];
+  /** Per-function app-user invoke policy (M3). Omit/null = any app user of the app (when `app_user`
+   *  is in `invokeAuth`); otherwise restrict to these app-user ids. */
+  appUserAccess?: { appUserIds: number[] } | null;
   /** Whether the sandbox may reach the Core API host (default false). */
   allowNet?: boolean;
   /** Declared env-var names the sandbox may read. */
@@ -224,6 +230,8 @@ export interface FunctionUpdateParams {
   memoryMb?: number;
   maxConcurrency?: number;
   invokeAuth?: FunctionInvokeAuth[];
+  /** Per-function app-user invoke policy (M3); null clears the allow-list. */
+  appUserAccess?: { appUserIds: number[] } | null;
   allowNet?: boolean;
   allowEnv?: string[];
   env?: Record<string, string>;
@@ -280,3 +288,38 @@ export const FunctionErrorCode = {
 } as const;
 
 export type FunctionErrorCode = (typeof FunctionErrorCode)[keyof typeof FunctionErrorCode];
+
+/**
+ * The runtime `context` passed to a function handler as `handler(input, context)` inside the sandbox
+ * (Core 1.6.0). `mozia` is present only when the function was granted Core access (`allowNet: true`);
+ * it reaches the owning app's records THROUGH THE HOST BROKER over stdio — never the network.
+ */
+export interface MoziaFunctionContext {
+  /** Non-secret env map (the function's `env`). */
+  env: Record<string, string>;
+  /** Decrypted secret values, available only inside the sandbox; redacted from captured logs. */
+  secrets: Record<string, string>;
+  /** Correlates this invocation across logs/records. */
+  correlationId: string | null;
+  /** Recursion depth (0 for a top-level call); bounded by `functions.max_depth`. */
+  depth: number;
+  /** Scoped Core record access, or null when the function has no Core access. */
+  mozia: {
+    records: {
+      list(collection: string, opts?: { limit?: number; skip?: number }): Promise<{ items: MoziaFunctionRecord[]; total: number }>;
+      get(collection: string, id: number): Promise<MoziaFunctionRecord>;
+      create(collection: string, data: Record<string, unknown>): Promise<MoziaFunctionRecord>;
+      update(collection: string, id: number, data: Record<string, unknown>): Promise<MoziaFunctionRecord>;
+      delete(collection: string, id: number): Promise<{ id: number; deleted: true }>;
+    };
+  } | null;
+}
+
+/** A record as returned to a function through the broker (field ACLs applied). */
+export interface MoziaFunctionRecord {
+  id: number;
+  data: Record<string, unknown>;
+  created_at: string | null;
+  updated_at: string | null;
+}
+

@@ -61,7 +61,12 @@ export interface LifecycleHook {
   event: LifecycleHookEvent;
   /** Derived from `event`; `before` hooks are synchronous/fail-closed, `after` hooks async. */
   phase: LifecycleHookPhase;
-  url: string;
+  /** The hook target kind (Core 1.6.0 M4). A `function` target invokes a function instead of a URL. */
+  target_kind: 'url' | 'function';
+  /** The target function id when `target_kind` is `function`; otherwise null. */
+  target_function_id: number | null;
+  /** The destination URL for a `url` target; null for a `function` target. */
+  url: string | null;
   active: boolean;
   /** Deterministic ordering within one event: lower runs first (`priority ASC, id ASC`). */
   priority: number;
@@ -174,9 +179,13 @@ export interface LifecycleHookTestResult {
  * scope. All other fields are optional and default per §2.
  */
 export interface LifecycleHookCreateParams {
-  /** Destination URL. Must be HTTPS and an allowed (non-private) destination. */
-  url: string;
-  /** The single event this hook fires on. */
+  /** Target kind (Core 1.6.0 M4). `url` (default) delivers to `url`; `function` invokes a function. */
+  targetKind?: 'url' | 'function';
+  /** Required when `targetKind` is `function`: the function to invoke (after-events only). */
+  targetFunctionId?: number;
+  /** Destination URL. Required for a `url` target; must be HTTPS and an allowed destination. */
+  url?: string;
+  /** The single event this hook fires on. A `function` target supports only after-events. */
   event: LifecycleHookEvent;
   /** Optional: scope the hook to one collection of this app. null = all collections (app-wide). */
   collectionId?: number | null;

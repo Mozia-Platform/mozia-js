@@ -1,11 +1,24 @@
 # Changelog
 
-## 0.7.1 (unreleased)
+## 0.8.0 (unreleased)
 
 For the upcoming **Mozia Core 1.6.0** OSS Functions Runtime (unreleased, **BETA**). Additive and
-backward compatible — no existing API changes. Not yet published; the package version stays `0.7.0`.
+backward compatible — no existing API changes.
 
-### Added
+### Added (M2/M3/M4 integration)
+
+- **M3 — per-function app-user access policy.** `functions.create`/`functions.update` accept
+  `appUserAccess` (`{ appUserIds: number[] } | null`), mapped to `app_user_access`. `null` (or omitted)
+  means any authenticated app user of the app may invoke a function that opts into `app_user`; a list
+  restricts to those app users. Reflected on the `MoziaFunction` result as `app_user_access`.
+- **M4 — lifecycle→function target.** `lifecycleHooks.create` accepts `targetKind: 'function'` +
+  `targetFunctionId` (after-events only; no `url` required), so an after-hook can invoke a function.
+  `LifecycleHook` gains `target_kind` / `target_function_id`, and `url` is now `string | null`.
+- **`MoziaFunctionContext` / `MoziaFunctionRecord` types** for function authors: the runtime `context`
+  a handler receives, including `context.mozia.records.{list,get,create,update,delete}` — the scoped
+  Core broker (over stdio, no network), present only when the function has Core access.
+
+### Added (0.7.x — Functions-runtime management)
 
 - **`MoziaServer.functions`** — server-only Functions-runtime management + invocation on the
   privileged server-key transport (`X-Mozia-Api-Key`), requiring the `functions.read` capability for

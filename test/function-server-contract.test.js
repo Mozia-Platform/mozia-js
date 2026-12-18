@@ -438,3 +438,15 @@ test('a manage call when the feature is off surfaces 503 FUNCTIONS_UNAVAILABLE',
     (e) => e instanceof MoziaError && e.status === 503 && e.code === 'FUNCTIONS_UNAVAILABLE',
   );
 });
+
+test('create maps appUserAccess → app_user_access (M3)', async () => {
+  const calls = captureFetch({ status: 201, json: { success: true, data: FUNCTION } });
+  await server().functions.create(1, { name: 'notify', invokeAuth: ['app_user'], appUserAccess: { appUserIds: [5, 9] } });
+  assert.deepEqual(calls[0].body, { name: 'notify', invoke_auth: ['app_user'], app_user_access: { app_user_ids: [5, 9] } });
+});
+
+test('create maps appUserAccess: null → null (clears the allow-list)', async () => {
+  const calls = captureFetch({ status: 201, json: { success: true, data: FUNCTION } });
+  await server().functions.create(1, { name: 'notify', invokeAuth: ['app_user'], appUserAccess: null });
+  assert.deepEqual(calls[0].body, { name: 'notify', invoke_auth: ['app_user'], app_user_access: null });
+});

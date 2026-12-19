@@ -1,6 +1,6 @@
 {
   "name": "@mozia/js",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Mozia JavaScript/TypeScript SDK for Mozia Core 1.0 (MBaaS)",
   "type": "module",
   "main": "./dist/index.js",
@@ -28,12 +28,13 @@
   ],
   "scripts": {
     "build": "tsup src/index.ts src/server.ts --format esm --dts --clean",
-    "prepack": "npm run build && node scripts/check-pack-modes.mjs",
+    "prepack": "npm run build && node scripts/check-pack-modes.mjs && node scripts/check-boundaries.mjs",
     "dev": "tsup src/index.ts --format esm --dts --watch",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "lint": "tsc --noEmit",
     "test": "npm run build && node --test --experimental-test-module-mocks \"test/*.test.js\"",
-    "test:live": "npm run build && node --test \"test/live/*.live.test.js\""
+    "test:live": "npm run build && node --test \"test/live/*.live.test.js\"",
+    "preflight": "bash scripts/release-preflight.sh"
   },
   "keywords": [
     "mozia",

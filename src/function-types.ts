@@ -68,19 +68,16 @@ export type FunctionInvocationStatus =
  */
 export interface MoziaFunction {
   id: number;
-  /** The app this function belongs to. */
-  app_id: number;
   /** Unique per app (`(app_id, name)`); fixed at creation and never updated. */
   name: string;
   /** The execution runtime (default `javascript`); fixed at creation. */
   runtime: FunctionRuntime;
   description: string | null;
-  /** The currently-active immutable revision, or null when none is active. */
+  /** The currently-active immutable revision id, or null when none is active. */
   active_revision_id: number | null;
-  /** The sha256 digest of the active revision's artifact, or null when none is active (§4 show). */
-  active_revision_digest?: string | null;
-  /** Non-secret config map injected as env (secrets live in `function_secrets`, never returned). */
-  env: Record<string, string> | null;
+  // NOTE: `env` is WRITE-ONLY — you set it on create/update, but Core never returns it on a read
+  // (the function object omits it), so it is deliberately not a field here. Use `allow_env` to see
+  // which names are exposed to the sandbox.
   /** Wall-clock budget per invocation, in ms (default 5000; capped by Core config). */
   timeout_ms: number;
   /** Memory ceiling per invocation, in MB (default 128; capped by Core config). */
@@ -144,8 +141,6 @@ export interface FunctionInvocation {
   function_id: number;
   /** The revision that ran, or null once the revision has been removed (history is retained). */
   revision_id: number | null;
-  /** The app this invocation belongs to. */
-  app_id: number;
   /** UUID carried into the sandbox; use it to deduplicate (delivery is at-least-once, not exactly-once). */
   correlation_id: string;
   mode: FunctionInvokeMode;
@@ -175,8 +170,8 @@ export interface FunctionInvocation {
   truncated: boolean;
   /** ISO-8601, or null when Core has none. */
   created_at: string | null;
-  /** ISO-8601, or null when Core has none. */
-  updated_at: string | null;
+  // NOTE: invocations have no `updated_at` and no `app_id` in the API response (Core's safeView
+  // omits both); the app is implied by the route and the invocation is identified by `id`.
 }
 
 /**

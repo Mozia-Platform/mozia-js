@@ -1,9 +1,33 @@
 # Changelog
 
-## 0.8.0 (unreleased)
+## 0.8.1
 
-For the upcoming **Mozia Core 1.6.0** OSS Functions Runtime (unreleased, **BETA**). Additive and
-backward compatible — no existing API changes.
+Maintenance release for **Mozia Core 1.6.1**. Type-only corrections to the Functions Runtime
+response types; the SDK's runtime behavior is unchanged.
+
+### Fixed
+
+- **Removed response fields Core never returns.** `MoziaFunction` dropped `app_id`,
+  `active_revision_digest`, and `env`; `FunctionInvocation` dropped `app_id` and `updated_at`. Core's
+  API responses never carried these, so at runtime they were always `undefined` — the SDK only ever
+  *wrote* `env` (on create/update), never read it back. Reading any of them was a latent bug that the
+  old types hid. **This is a type-only change**: no runtime behavior changed, and no working call
+  breaks. Code that type-accessed one of these perpetually-undefined fields now gets a (correct)
+  compile error pointing at the bug. `env` is write-only; use `allow_env` to see the exposed names,
+  and the invocation's `id` + route to identify it.
+
+### Release tooling
+
+- Added `npm run preflight` (`scripts/release-preflight.sh`): a permanent pre-publish check covering
+  readable pack-file permissions, the client/server boundary on the built artifacts
+  (`scripts/check-boundaries.mjs` — the client entry must carry no server-key code), tarball contents
+  (both entry points + types present; no source/test/deps), and a clean throwaway-consumer install
+  with a strict `tsc` check and a production audit. The boundary check also runs in `prepack`.
+
+## 0.8.0
+
+For **Mozia Core 1.6.0** OSS Functions Runtime (**BETA**). Additive and backward compatible — no
+existing API changes.
 
 ### Added (M2/M3/M4 integration)
 

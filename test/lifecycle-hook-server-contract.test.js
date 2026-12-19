@@ -354,3 +354,12 @@ test('a manage call when the feature is off surfaces 503 LIFECYCLE_HOOKS_UNAVAIL
     (e) => e instanceof MoziaError && e.status === 503 && e.code === 'LIFECYCLE_HOOKS_UNAVAILABLE',
   );
 });
+
+test('create maps a function target (M4) with no url', async () => {
+  const calls = captureFetch({ status: 201, json: { success: true, data: { ...HOOK, target_kind: 'function', target_function_id: 7, url: null }, secret: 's' } });
+  await server().lifecycleHooks.create(1, { event: 'afterCreate', targetKind: 'function', targetFunctionId: 7, collectionId: 3 });
+  assert.equal(calls[0].body.target_kind, 'function');
+  assert.equal(calls[0].body.target_function_id, 7);
+  assert.equal(calls[0].body.url, undefined);
+  assert.equal(calls[0].body.event, 'afterCreate');
+});

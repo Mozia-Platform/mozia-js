@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
 For **Mozia Core 1.7.0** record `access_policy` (**BETA**, opt-in). Additive and type-only — no
 runtime behavior changed, and a collection with no `access_policy` is unaffected.

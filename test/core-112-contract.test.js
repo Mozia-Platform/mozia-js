@@ -249,3 +249,23 @@ test('422 on a relation to an app user the caller may not name exposes the field
       && e.errors['data.user_ref'].length === 1,
   );
 });
+
+// --- Core 1.7.0 access_policy: the reader-visible, server-assigned author ---------------
+
+test('a reader-visible author {id,name} passes through unchanged (author.expose)', async () => {
+  respond({ body: { success: true, data: record({ body: 'hi' }, { author: { id: 5, name: 'Mo' } }) } });
+  const { data } = await client().records.get(APP, 3, 42);
+  assert.deepEqual(data.author, { id: 5, name: 'Mo' });
+});
+
+test('a key/dashboard-written or deleted author is null and is kept', async () => {
+  respond({ body: { success: true, data: record({ body: 'hi' }, { author: null }) } });
+  const { data } = await client().records.get(APP, 3, 42);
+  assert.equal(data.author, null);
+});
+
+test('a collection with no author policy sends no author field', async () => {
+  respond({ body: { success: true, data: record({ body: 'hi' }) } });
+  const { data } = await client().records.get(APP, 3, 42);
+  assert.equal('author' in data, false);
+});

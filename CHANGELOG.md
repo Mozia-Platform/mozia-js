@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9.0
+
+For **Mozia Core 1.7.0** record `access_policy` (**BETA**, opt-in). Additive and type-only — no
+runtime behavior changed, and a collection with no `access_policy` is unaffected.
+
+### Added
+
+- **`author` on a record.** When a record's collection sets an `access_policy` with
+  `author.expose = true`, Core returns a top-level, server-assigned `author` (`{ id, name }`,
+  `name` nullable). `MoziaRecord` now carries the optional `author?: RecordAuthor | null`;
+  `null` for key/dashboard-written records or a deleted author account, absent when the collection
+  exposes no author. The value already passed through the decode boundary; this adds its type.
+- **`AccessPolicy` type.** The collection-config shape callers build when they create/update a
+  collection through the REST collections API (the JS SDK manages records, not collections). Documents
+  `parent` (parent-derived read inheritance), `author` (server-assigned author), and `manage`, with
+  the create/update errors `422 ACL_INHERITED` / `422 FIELD_SERVER_ASSIGNED` / `403 PARENT_FORBIDDEN`
+  / `422 PARENT_IMMUTABLE`.
+
 ## 0.8.1
 
 Maintenance release for **Mozia Core 1.6.1**. Type-only corrections to the Functions Runtime

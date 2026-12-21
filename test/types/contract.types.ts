@@ -3,7 +3,7 @@
  * fails if any of them stops holding. Not runtime tests: these guard types.
  */
 import { Mozia } from '../../src/index';
-import type { DeleteResponse, File, FileAcl, QueryParams, Record as MoziaRecord } from '../../src/index';
+import type { AccessPolicy, DeleteResponse, File, FileAcl, QueryParams, Record as MoziaRecord, RecordAuthor } from '../../src/index';
 
 // --- the client accepts the realtime options livequery uses ---------------------------
 const realtime = new Mozia({
@@ -86,3 +86,28 @@ void badFileAcl;
 // --- timeoutMs is an optional client option ------------------------------------------
 const timed = new Mozia({ serverURL: 'https://mozia.test', appKey: 'k', timeoutMs: 10_000 });
 void timed;
+
+// --- Core 1.7.0 access_policy: reader-visible server author (author.expose) -------------
+async function recordAuthor(m: Mozia): Promise<void> {
+  const { data } = await m.records.get(1, 1, 1);
+  const author: RecordAuthor | null | undefined = data.author;
+  const id: number | undefined = author?.id;
+  const name: string | null | undefined = author?.name;
+  void author; void id; void name;
+}
+void recordAuthor;
+
+// --- Core 1.7.0 access_policy: the collection-config shape callers build for the REST body
+const inheritPolicy: AccessPolicy = {
+  version: 1,
+  parent: { field: 'room', create_child: 'read', child_read_acl: 'reject' },
+  author: { expose: true, field: 'sender' },
+  manage: 'creator',
+};
+void inheritPolicy;
+// @ts-expect-error version 1 is the only accepted policy version
+const badVersion: AccessPolicy = { version: 2 };
+void badVersion;
+// @ts-expect-error child_read_acl is reject or narrow only
+const badChildReadAcl: AccessPolicy = { version: 1, parent: { field: 'room', child_read_acl: 'widen' } };
+void badChildReadAcl;

@@ -77,6 +77,65 @@ export interface MoziaRecord {
   created_at: string;
   /** ISO-8601. `''` when Core has none, as for `created_at`. */
   updated_at: string;
+  /**
+   * The server-assigned author, present only on records whose collection sets an
+   * `access_policy` with `author.expose = true` (Core 1.7.0+). It is the record's creator
+   * ({@link RecordAuthor}), not a client-supplied field, so it cannot be forged. `null` for
+   * records written by a server key or the dashboard, or whose author account was deleted;
+   * absent entirely when the collection does not expose an author. See {@link AccessPolicy}.
+   */
+  author?: RecordAuthor | null;
+}
+
+/**
+ * The server-assigned, reader-visible author of a record (Core 1.7.0 `access_policy`,
+ * `author.expose = true`). Set from the record's creator at create time; a forged value in the
+ * author relation field is refused `422 FIELD_SERVER_ASSIGNED`.
+ */
+export interface RecordAuthor {
+  /** The creating app user's id. */
+  id: number;
+  /** The author's display name; `null` when the account has no name. */
+  name: string | null;
+}
+
+/**
+ * A collection's optional, opt-in access policy (Core 1.7.0+, BETA). Set on a collection at
+ * create/update time via the REST collections API (the JS SDK manages records, not
+ * collections; this type documents the shape for callers that build that body). When
+ * `access_policy` is null a collection behaves exactly as in Core 1.6.2 (fully backward
+ * compatible).
+ *
+ * Effect: a child record's read is the parent's CURRENT read rule AND the child's own
+ * narrowing. On create the server assigns the `author.field`; a client-supplied value is
+ * refused `422 FIELD_SERVER_ASSIGNED`. Under a `reject` policy a client must NOT send
+ * `acl.read` on a child (`422 ACL_INHERITED`). Lacking the parent's `create_child` grant is
+ * `403 PARENT_FORBIDDEN`; the parent field is immutable after create (`422 PARENT_IMMUTABLE`).
+ */
+export interface AccessPolicy {
+  /** Policy schema version. Always `1`. */
+  version: 1;
+  /** Parent-derived authorization. Clients send `parent.field` (a required `mode: 'one'` relation on this collection); Core resolves the parent collection id server-side. */
+  parent?: {
+    /** Name of a required relation field with `mode: 'one'` on this collection, targeting the parent record collection. */
+    field: string;
+    /** Which parent grant lets a principal create a child: `read` (parent-readers), `write` (parent-writers), or `acl` (parent ACL managers). */
+    create_child?: "read" | "write" | "acl";
+    /** `reject`: children carry no own `acl.read`; `narrow`: a child may further narrow, never widen, the inherited read. */
+    child_read_acl?: "reject" | "narrow";
+  };
+  /** Server-assigned author exposure. */
+  author?: {
+    /** When true, reader-visible records carry a top-level `author` ({@link RecordAuthor}). */
+    expose: boolean;
+    /** A relation field to `app_users` the server assigns on create. */
+    field?: string;
+  };
+  /**
+   * Who may manage the collection's records. Only `"creator"` is accepted at save time;
+   * `creator_and_acl` delegated membership management is not yet supported and is refused 422.
+   */
+  manage?: "creator";
 }
 
 /**

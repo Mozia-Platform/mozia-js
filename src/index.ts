@@ -71,6 +71,7 @@ export type {
   LiveQueryEventType,
 } from "./livequery.js";
 export type {
+  AccessPolicy,
   AppId,
   AppUser,
   DeleteResponse,
@@ -82,6 +83,7 @@ export type {
   LoginParams,
   MoziaRecord as Record,
   MoziaRecordReceipt,
+  RecordAuthor,
   PaginatedResponse,
   PushPayload,
   QueryParams,

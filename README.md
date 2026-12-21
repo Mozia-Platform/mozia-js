@@ -24,8 +24,8 @@ permissions you grant, uploads files, and subscribes to record changes. It runs 
 
 | | |
 |---|---|
-| **Version** | `0.4.0` |
-| **Mozia Core** | 1.0.0 or later (Core 1.1.0 adds no client-facing changes) |
+| **Version** | `0.9.0` |
+| **Mozia Core** | 1.0.0 or later (current release 1.7.1) |
 | **Runtimes** | Browsers, React Native, Node 18+ (ESM only) |
 | **Realtime** | Beta: needs a Laravel Reverb server next to Core |
 
@@ -34,10 +34,10 @@ permissions you grant, uploads files, and subscribes to record changes. It runs 
 **1. Install**
 
 ```bash
-npm install @mozia/js@^0.4.0
+npm install @mozia/js@^0.9.0
 ```
 
-Use 0.4.0 or later: 0.1.0 and 0.2.0 predate the Core 1.0 contract (their signup is refused
+Use 0.9.0 or later: 0.1.0 and 0.2.0 predate the Core 1.0 contract (their signup is refused
 with 422).
 
 **2. Create a client** with your server URL and a **public** client key from the Mozia
@@ -301,12 +301,11 @@ never hold. On the client `Mozia`, `push.send`, `push.register` and `functions.i
 source compatibility but are **deprecated**: they reject at once with `CLIENT_UNSUPPORTED` and send
 nothing. Call those routes from your own server, never by shipping a server key.
 
-## Server-side push (upcoming Core 1.3.0 — not yet released)
+## Server-side push (Core 1.3.0+, BETA)
 
-> Preview of the integration for the upcoming **Core 1.3.0**. Push is **not available** in the
-> currently published Core or in `@mozia/js` 0.4.0; against an older Core these calls fail clearly
-> (`PUSH_UNAVAILABLE`, or `FORBIDDEN`/404 where the route or capability is absent). Documented here
-> so server code can be written ahead of the release.
+> Push shipped in **Core 1.3.0** (BETA, disabled by default; server-side) and these APIs ship in
+> `@mozia/js` 0.9.0. Against an older Core these calls fail clearly (`PUSH_UNAVAILABLE`, or
+> `FORBIDDEN`/404 where the route or capability is absent).
 
 Push sending and installation management are server-side: Core authorizes them only for a **server
 key** (`rest_api_key` / `master_key`), never a public key. Use `MoziaServer` from your own backend —
